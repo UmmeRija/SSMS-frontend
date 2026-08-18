@@ -8,7 +8,7 @@ async function resolveBaseURL() {
     try {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 2000);
-        const res = await fetch(`${ENV_BASE_URL}/`, { 
+        const res = await fetch(`${ENV_BASE_URL}`, { 
             method: 'GET', 
             signal: controller.signal 
         });
