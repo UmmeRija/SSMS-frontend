@@ -12,6 +12,7 @@ import { formatDate } from '../../utils/format';
 import { createNotice, deleteNotice } from '../../services/noticeService';
 import { updateCollection } from '../../data/db';
 import { makeId } from '../../utils/id';
+import { addNotification } from '../../utils/notifications';
 
 export default function Notices() {
   const notices = useCollection('notices');
@@ -45,23 +46,40 @@ export default function Notices() {
     setPostNoticeModalOpen(true);
   }
 
-  function handleNoticeSubmit(e) {
+  async function handleNoticeSubmit(e) {
     e.preventDefault();
     if (!noticeForm.title.trim()) return setNoticeError('Title is required');
     if (!noticeForm.body.trim()) return setNoticeError('Notice body content is required');
 
-    createNotice({
-      title: noticeForm.title.trim(),
-      category: noticeForm.category,
-      body: noticeForm.body.trim(),
-      pinned: noticeForm.pinned,
-    });
-    setPostNoticeModalOpen(false);
+    try {
+      await createNotice({
+        title: noticeForm.title.trim(),
+        category: noticeForm.category,
+        body: noticeForm.body.trim(),
+        pinned: noticeForm.pinned,
+      });
+      addNotification({
+        title: 'New society notice',
+        message: `${noticeForm.title.trim()} has been published for residents.`,
+        targetRole: 'resident',
+        type: 'info',
+      });
+      notices.refetch && notices.refetch();
+      setPostNoticeModalOpen(false);
+      setNoticeForm({ title: '', category: 'General', body: '', pinned: false });
+    } catch (err) {
+      setNoticeError(err.message || 'Failed to publish the notice.');
+    }
   }
 
-  function handleConfirmDeleteNotice() {
+  async function handleConfirmDeleteNotice() {
     if (!deleteTarget) return;
-    deleteNotice(deleteTarget.id);
+    try {
+      await deleteNotice(deleteTarget._id || deleteTarget.id);
+      notices.refetch && notices.refetch();
+    } catch (err) {
+      console.error('Failed to delete notice:', err);
+    }
     setDeleteTarget(null);
   }
 
@@ -113,7 +131,7 @@ export default function Notices() {
             <Button variant="secondary" onClick={handleOpenPollModal}>
               <BarChart2 size={16} /> Create Poll
             </Button>
-            <Button onClick={handleOpenNoticeModal}>
+            <Button className={"bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold rounded-lg shadow-sm flex items-center gap-1.5 px-4 py-2.5 transition-all active:scale-95"} onClick={handleOpenNoticeModal}>
               <Plus size={16} /> Post Notice
             </Button>
           </div>
@@ -254,7 +272,7 @@ export default function Notices() {
             <Button variant="secondary" onClick={() => setPostNoticeModalOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleNoticeSubmit}>Publish Notice</Button>
+            <Button className={"bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold rounded-lg shadow-sm flex items-center gap-1.5 px-4 py-2.5 transition-all active:scale-95"} onClick={handleNoticeSubmit}>Publish Notice</Button>
           </>
         }
       >
@@ -341,7 +359,7 @@ export default function Notices() {
             <Button variant="secondary" onClick={() => setCreatePollModalOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handlePollSubmit}>Launch Poll</Button>
+            <Button className={"bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold rounded-lg shadow-sm flex items-center gap-1.5 px-4 py-2.5 transition-all active:scale-95"} onClick={handlePollSubmit}>Launch Poll</Button>
           </>
         }
       >

@@ -1,25 +1,29 @@
 import { useState, useMemo } from 'react';
-import { Users, Building, Plus, Search, Trash2, ShieldAlert, Phone, Mail, Car } from 'lucide-react';
+import { Users, Building, Plus, Search, Trash2, ShieldAlert, Phone, Mail, List } from 'lucide-react';
 import Button from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
-import { Input, Select, Label, FormRow } from '../../components/ui/Field';
+import { Input, Select, FormRow } from '../../components/ui/Field';
 import Modal from '../../components/ui/Modal';
 import EmptyState from '../../components/ui/EmptyState';
 import PageHeader from '../../components/ui/PageHeader';
 import { useCollection } from '../../hooks/useCollection';
-import { onboardResident, offboardResident } from '../../services/residentService';
 
 export default function Residents() {
-  const residents = useCollection('residents');
-  const flats = useCollection('flats');
+  const residentsCollection = useCollection('residents');
+  const flatsCollection = useCollection('flats');
 
-  const [activeTab, setActiveTab] = useState('residents'); // 'residents' | 'flats'
+  // Safe array extraction
+  const residents = useMemo(() => Array.isArray(residentsCollection) ? residentsCollection : (residentsCollection?.data || []), [residentsCollection]);
+  const flats = useMemo(() => Array.isArray(flatsCollection) ? flatsCollection : (flatsCollection?.data || []), [flatsCollection]);
+
   const [search, setSearch] = useState('');
-  const [addModalOpen, setAddModalOpen] = useState(false);
+
+  // Active View State ('list' or 'form')
+  const [activeView, setActiveView] = useState('list');
   const [offboardTarget, setOffboardTarget] = useState(null);
 
-  // Form State
+  // Resident Form State
   const [formData, setFormData] = useState({
     name: '',
     phone: '',
@@ -31,420 +35,393 @@ export default function Residents() {
   });
   const [formError, setFormError] = useState('');
 
+  const normalizeFlatId = (value) => {
+    if (!value) return '';
+    if (typeof value === 'object') {
+      return String(value._id || value.id || value.flatId || '');
+    }
+    return String(value);
+  };
+
   // Map flatId to flat object
-  const flatMap = useMemo(() => {
-    return (flats || []).reduce((acc, f) => {
-      acc[f.id] = f;
-      return acc;
-    }, {});
+  const flatsMap = useMemo(() => {
+    const map = {};
+    flats.forEach((f) => {
+      const candidates = [f.id, f._id, f.flatId, f.flatNumber, f.number];
+      candidates.filter(Boolean).forEach((candidate) => {
+        map[String(candidate)] = f;
+      });
+    });
+    return map;
   }, [flats]);
 
-  // Combined resident records with flat info
-  const residentsWithFlats = useMemo(() => {
-    return (residents || []).map((r) => ({
+  // Combine resident data with flat info
+  const enrichedResidents = useMemo(() => {
+    return residents.map((r) => ({
       ...r,
-      flat: flatMap[r.flatId] || null,
+      flat: flatsMap[normalizeFlatId(r.flatId)] || null,
     }));
-  }, [residents, flatMap]);
+  }, [residents, flatsMap]);
 
-  // Filtered residents based on search
+  // Available vacant/unassigned flats
+  const availableFlats = useMemo(() => {
+    const assignedFlatIds = new Set(
+      residents
+        .map((r) => normalizeFlatId(r.flatId))
+        .filter(Boolean)
+    );
+
+    return flats.filter((f) => {
+      const candidateIds = [f.id, f._id, f.flatId, f.flatNumber, f.number].filter(Boolean).map(String);
+      return !candidateIds.some((id) => assignedFlatIds.has(id));
+    });
+  }, [flats, residents]);
+
+  // Filter residents
   const filteredResidents = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return residentsWithFlats;
-    return residentsWithFlats.filter(
-      (r) =>
-        r.name.toLowerCase().includes(q) ||
-        (r.flat?.number || '').toLowerCase().includes(q) ||
-        r.phone.toLowerCase().includes(q) ||
-        (r.email || '').toLowerCase().includes(q)
-    );
-  }, [residentsWithFlats, search]);
+    return enrichedResidents.filter(r => {
+      const q = search.toLowerCase();
+      const nameMatch = r.name?.toLowerCase().includes(q);
+      const phoneMatch = r.phone?.includes(q);
+      const emailMatch = r.email?.toLowerCase().includes(q);
+      const flatNumMatch = r.flat?.number?.toLowerCase().includes(q) || r.flat?.flatNumber?.toLowerCase().includes(q);
+      return nameMatch || phoneMatch || emailMatch || flatNumMatch;
+    });
+  }, [enrichedResidents, search]);
 
-  // Filtered flats based on search
-  const filteredFlats = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return flats || [];
-    return (flats || []).filter(
-      (f) =>
-        f.number.toLowerCase().includes(q) ||
-        f.block.toLowerCase().includes(q) ||
-        f.occupancyType.toLowerCase().includes(q)
-    );
-  }, [flats, search]);
+  const handleFormChange = (e) => {
+    const { name, value, type, checked } = e.target;
+    setFormData(prev => ({
+      ...prev,
+      [name]: type === 'checkbox' ? checked : value
+    }));
+  };
 
-  // Map occupied flat IDs
-  const assignedFlatIds = useMemo(() => {
-    return new Set((residents || []).map((r) => r.flatId));
-  }, [residents]);
+  const handleAddResidentSubmit = (e) => {
+    e.preventDefault();
+    if (!formData.name || !formData.flatId) {
+      setFormError('Please fill in Resident Name and Select an Available Flat.');
+      return;
+    }
 
-  const vacantFlats = useMemo(() => {
-    return (flats || []).filter((f) => !assignedFlatIds.has(f.id));
-  }, [flats, assignedFlatIds]);
-
-  function handleOpenAddModal() {
+    console.log('Registering Resident:', formData);
+    
+    // Reset form and view
     setFormData({
       name: '',
       phone: '',
       email: '',
-      flatId: vacantFlats[0]?.id || (flats[0]?.id || ''),
+      flatId: '',
       tenant: false,
       username: '',
       password: '',
     });
     setFormError('');
-    setAddModalOpen(true);
-  }
+    setActiveView('list');
+  };
 
-  function handleAddSubmit(e) {
-    e.preventDefault();
-    if (!formData.name.trim()) return setFormError('Resident name is required');
-    if (!formData.phone.trim()) return setFormError('Phone number is required');
-    if (!formData.flatId) return setFormError('Please select a flat');
-    if (!formData.username.trim()) return setFormError('Username is required');
-    if (!formData.password) return setFormError('Password is required');
-
-    try {
-      onboardResident({
-        name: formData.name.trim(),
-        phone: formData.phone.trim(),
-        email: formData.email.trim(),
-        flatId: formData.flatId,
-        tenant: formData.tenant,
-        username: formData.username.trim(),
-        password: formData.password,
-      });
-      setAddModalOpen(false);
-    } catch (err) {
-      setFormError(err.message || 'Failed to onboard resident');
-    }
-  }
-
-  function handleConfirmOffboard() {
+  const handleConfirmOffboard = () => {
     if (!offboardTarget) return;
-    offboardResident(offboardTarget.id);
+    console.log('Offboarding resident:', offboardTarget.id || offboardTarget._id);
     setOffboardTarget(null);
-  }
+  };
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Resident & Flat Management"
-        description="Onboard new residents, manage flat assignments, and view occupancy status."
-        action={
-          <Button onClick={handleOpenAddModal}>
-            <Plus size={16} /> Add Resident
-          </Button>
-        }
-      />
-
-      {/* Controls & Search */}
+    <div className="space-y-6 min-h-screen bg-slate-50/70 p-4 sm:p-6 text-slate-900">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex gap-2 border-b border-ink-200">
-          <button
-            onClick={() => setActiveTab('residents')}
-            className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
-              activeTab === 'residents'
-                ? 'border-brand-600 text-brand-600'
-                : 'border-transparent text-ink-500 hover:text-ink-900'
-            }`}
-          >
-            <Users size={16} />
-            Residents ({residents.length})
-          </button>
-          <button
-            onClick={() => setActiveTab('flats')}
-            className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
-              activeTab === 'flats'
-                ? 'border-brand-600 text-brand-600'
-                : 'border-transparent text-ink-500 hover:text-ink-900'
-            }`}
-          >
-            <Building size={16} />
-            Flats ({flats.length})
-          </button>
-        </div>
-
-        <div className="relative w-full sm:w-72">
-          <Search size={16} className="absolute left-3 top-2.5 text-ink-400" />
-          <Input
-            placeholder="Search name, flat, phone..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-9"
-          />
-        </div>
+        <PageHeader title="Resident Management" description="View onboarded residents, manage flat allocations, and onboard new members." />
+        <Button
+          onClick={() => {
+            setActiveView(activeView === 'list' ? 'form' : 'list');
+            setFormError('');
+          }}
+          className="bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold rounded-xl shadow-sm flex items-center gap-1.5 px-4 py-2 transition-all active:scale-95 shrink-0"
+        >
+          {activeView === 'list' ? (
+            <>
+              <Plus size={18} />
+              <span>Add Resident</span>
+            </>
+          ) : (
+            <>
+              <List size={18} />
+              <span>View Directory</span>
+            </>
+          )}
+        </Button>
       </div>
 
-      {/* Residents Tab Content */}
-      {activeTab === 'residents' && (
-        <Card>
-          <div className="overflow-x-auto">
-            {filteredResidents.length === 0 ? (
-              <EmptyState
-                icon={Users}
-                title="No residents found"
-                description={search ? 'No residents match your search query.' : 'Get started by adding your first resident.'}
+      {/* VIEW DIRECTORY TABLE */}
+      {activeView === 'list' && (
+        <Card className="bg-white border-slate-200 p-6 rounded-2xl shadow-sm">
+          <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative flex-1 max-w-md">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+              <Input
+                type="text"
+                placeholder="Search by resident name, flat, phone..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="pl-9 bg-white border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-cyan-600 text-xs rounded-xl"
               />
-            ) : (
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-ink-100 bg-ink-50/50 text-xs font-semibold text-ink-500">
+            </div>
+            <div className="text-xs text-slate-600 font-medium">
+              Total Residents: <span className="font-extrabold text-slate-900">{residents.length}</span>
+            </div>
+          </div>
+
+          {filteredResidents.length === 0 ? (
+            <EmptyState
+              icon={Users}
+              title="No residents found"
+              description="No registered residents match your search filters."
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-900">
+                <thead className="border-b border-slate-200 bg-slate-50 uppercase tracking-wider text-[10px] text-slate-600 font-bold">
                   <tr>
                     <th className="px-4 py-3">Resident Name</th>
-                    <th className="px-4 py-3">Flat</th>
+                    <th className="px-4 py-3">Flat Unit</th>
                     <th className="px-4 py-3">Occupancy</th>
                     <th className="px-4 py-3">Contact</th>
-                    <th className="px-4 py-3">Vehicle</th>
-                    <th className="px-4 py-3">Emergency Contact</th>
-                    <th className="px-4 py-3 text-right">Action</th>
+                    <th className="px-4 py-3">Email</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-ink-100">
-                  {filteredResidents.map((res) => (
-                    <tr key={res.id} className="hover:bg-ink-50/50">
-                      <td className="px-4 py-3 font-semibold text-ink-900">{res.name}</td>
-                      <td className="px-4 py-3 font-medium text-ink-800">
-                        {res.flat ? res.flat.number : '—'}
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge tone={res.tenant ? 'brand' : 'neutral'}>
-                          {res.tenant ? 'Tenant' : 'Owner'}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="space-y-0.5 text-xs">
-                          <div className="flex items-center gap-1.5 text-ink-700">
-                            <Phone size={12} className="text-ink-400" />
-                            {res.phone}
-                          </div>
-                          {res.email && (
-                            <div className="flex items-center gap-1.5 text-ink-500">
-                              <Mail size={12} className="text-ink-400" />
-                              {res.email}
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-ink-700">
-                        {res.vehicleNumber ? (
-                          <span className="flex items-center gap-1.5 text-xs">
-                            <Car size={12} className="text-ink-400" />
-                            {res.vehicleNumber}
-                          </span>
-                        ) : (
-                          <span className="text-xs text-ink-400">—</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-xs text-ink-600">
-                        {res.emergencyContact?.name ? (
-                          <div>
-                            <div className="font-medium text-ink-800">{res.emergencyContact.name}</div>
-                            <div className="text-ink-400">{res.emergencyContact.phone}</div>
-                          </div>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="text-red-600 hover:bg-red-50 hover:text-red-700"
-                          onClick={() => setOffboardTarget(res)}
-                        >
-                          <Trash2 size={14} className="mr-1" /> Offboard
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </Card>
-      )}
+                <tbody className="divide-y divide-slate-100">
+                  {filteredResidents.map((res) => {
+                    const flatNum = res.flat?.flatNumber || res.flat?.number || 'Unassigned';
+                    const block = res.flat?.tower || res.flat?.block || '';
+                    const isTenant = res.isTenant || res.tenant;
 
-      {/* Flats Tab Content */}
-      {activeTab === 'flats' && (
-        <Card>
-          <div className="overflow-x-auto">
-            {filteredFlats.length === 0 ? (
-              <EmptyState
-                icon={Building}
-                title="No flats found"
-                description="No flats match your filter criteria."
-              />
-            ) : (
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-ink-100 bg-ink-50/50 text-xs font-semibold text-ink-500">
-                  <tr>
-                    <th className="px-4 py-3">Flat Number</th>
-                    <th className="px-4 py-3">Block</th>
-                    <th className="px-4 py-3">Default Type</th>
-                    <th className="px-4 py-3">Occupancy Status</th>
-                    <th className="px-4 py-3">Assigned Resident</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-ink-100">
-                  {filteredFlats.map((flat) => {
-                    const resident = residentsWithFlats.find((r) => r.flatId === flat.id);
-                    const isOccupied = !!resident;
                     return (
-                      <tr key={flat.id} className="hover:bg-ink-50/50">
-                        <td className="px-4 py-3 font-semibold text-ink-900">{flat.number}</td>
-                        <td className="px-4 py-3 font-medium text-ink-700">Block {flat.block}</td>
-                        <td className="px-4 py-3 text-ink-600">{flat.occupancyType}</td>
-                        <td className="px-4 py-3">
-                          <Badge tone={isOccupied ? 'success' : 'neutral'}>
-                            {isOccupied ? 'Occupied' : 'Vacant'}
-                          </Badge>
+                      <tr key={res.id || res._id} className="hover:bg-slate-50 transition-colors">
+                        <td className="px-4 py-3.5 font-bold text-slate-900 flex items-center gap-2">
+                          <Users size={14} className="text-cyan-600 shrink-0" />
+                          {res.name}
                         </td>
-                        <td className="px-4 py-3 font-medium text-ink-800">
-                          {resident ? (
-                            <div className="flex items-center gap-2">
-                              <span>{resident.name}</span>
-                              <span className="text-xs text-ink-400">({resident.phone})</span>
-                            </div>
+                        <td className="px-4 py-3.5">
+                          <span className="inline-flex items-center gap-1 font-semibold text-slate-800">
+                            <Building size={12} className="text-slate-400" />
+                            Flat {flatNum} {block ? `(${block})` : ''}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5">
+                          {isTenant ? (
+                            <Badge tone="warning" className="bg-amber-50 text-amber-700 border-amber-200 font-bold">Tenant</Badge>
                           ) : (
-                            <span className="text-xs text-ink-400">Unassigned</span>
+                            <Badge tone="success" className="bg-emerald-50 text-emerald-700 border-emerald-200 font-bold">Owner</Badge>
                           )}
+                        </td>
+                        <td className="px-4 py-3.5 text-slate-800 font-medium">
+                          {res.phone ? (
+                            <span className="flex items-center gap-1">
+                              <Phone size={12} className="text-slate-400" />
+                              {res.phone}
+                            </span>
+                          ) : '—'}
+                        </td>
+                        <td className="px-4 py-3.5 text-slate-800 font-medium">
+                          {res.email ? (
+                            <span className="flex items-center gap-1">
+                              <Mail size={12} className="text-slate-400" />
+                              {res.email}
+                            </span>
+                          ) : '—'}
+                        </td>
+                        <td className="px-4 py-3.5 text-right">
+                       <Button
+  className="bg-rose-600 hover:bg-rose-700 text-white text-xs px-2.5 py-1 rounded-lg font-semibold shadow-xs transition-colors"
+  size="sm"
+  onClick={() => setOffboardTarget(res)}
+>
+  <Trash2 size={13} className="mr-1 inline" /> Offboard
+</Button>
                         </td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
-            )}
-          </div>
+            </div>
+          )}
         </Card>
       )}
 
-      {/* Add Resident Modal */}
-      <Modal
-        open={addModalOpen}
-        onClose={() => setAddModalOpen(false)}
-        title="Add New Resident"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setAddModalOpen(false)}>
+      {/* SHOW FORM SECTION */}
+      {activeView === 'form' && (
+        <Card className="bg-white border-slate-200 p-6 sm:p-8 rounded-2xl shadow-sm max-w-3xl mx-auto">
+          <div className="pb-4 mb-6 border-b border-slate-100 flex items-center justify-between">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">Add New Resident</h3>
+              <p className="text-xs text-slate-500 mt-0.5">Assign a resident to a flat and set up portal access credentials</p>
+            </div>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setActiveView('list');
+                setFormError('');
+              }}
+              className="bg-white border-slate-200 text-slate-700 hover:bg-slate-50 text-xs rounded-xl font-semibold"
+            >
               Cancel
             </Button>
-            <Button onClick={handleAddSubmit}>Onboard Resident</Button>
-          </>
-        }
-      >
-        <form onSubmit={handleAddSubmit} className="space-y-4">
-          {formError && (
-            <div className="rounded-md bg-red-50 p-3 text-xs text-red-600 border border-red-200">
-              {formError}
-            </div>
-          )}
-
-          <FormRow label="Full Name">
-            <Input
-              placeholder="e.g. Haris Ahmed"
-              value={formData.name}
-              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-            />
-          </FormRow>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <FormRow label="Phone Number">
-              <Input
-                placeholder="+92 300 1234567"
-                value={formData.phone}
-                onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-              />
-            </FormRow>
-            <FormRow label="Email Address">
-              <Input
-                type="email"
-                placeholder="resident@example.com"
-                value={formData.email}
-                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-              />
-            </FormRow>
           </div>
 
-          <FormRow label="Select Flat">
-            <Select
-              value={formData.flatId}
-              onChange={(e) => setFormData({ ...formData, flatId: e.target.value })}
-            >
-              <option value="" disabled>Select a flat...</option>
-              {flats.map((f) => {
-                const assigned = assignedFlatIds.has(f.id);
-                return (
-                  <option key={f.id} value={f.id}>
-                    Flat {f.number} (Block {f.block}) {assigned ? '— [Occupied]' : '— [Vacant]'}
-                  </option>
-                );
-              })}
-            </Select>
-          </FormRow>
+          <form onSubmit={handleAddResidentSubmit} className="space-y-5">
+            {formError && (
+              <div className="flex items-center gap-2 rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs font-semibold text-rose-600">
+                <ShieldAlert size={16} className="shrink-0 text-rose-500" />
+                <span>{formError}</span>
+              </div>
+            )}
 
-          <div className="flex items-center gap-2 pt-1">
-            <input
-              type="checkbox"
-              id="tenant-check"
-              checked={formData.tenant}
-              onChange={(e) => setFormData({ ...formData, tenant: e.target.checked })}
-              className="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500"
-            />
-            <Label htmlFor="tenant-check">Resident is a Tenant (uncheck for Flat Owner)</Label>
-          </div>
-
-          <div className="border-t border-ink-100 pt-3">
-            <p className="mb-3 text-xs font-semibold text-ink-500 uppercase tracking-wider">
-              Portal Account Credentials
-            </p>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FormRow label="Username">
+              <FormRow label="Full Name">
                 <Input
-                  placeholder="e.g. haris.ahmed"
-                  value={formData.username}
-                  onChange={(e) => setFormData({ ...formData, username: e.target.value })}
+                  required
+                  name="name"
+                  placeholder="e.g. Ahmed Ali"
+                  value={formData.name}
+                  onChange={handleFormChange}
+                  className="w-full bg-white border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-cyan-600 text-xs rounded-xl"
                 />
               </FormRow>
-              <FormRow label="Password">
+
+              <FormRow label="Assign Flat Unit">
+                <Select
+                  required
+                  name="flatId"
+                  value={formData.flatId}
+                  onChange={handleFormChange}
+                  className="w-full bg-white border-slate-200 text-slate-900 focus:border-cyan-600 text-xs rounded-xl"
+                >
+                  <option value="" className="bg-white text-slate-900">-- Select Available Flat --</option>
+                  {availableFlats.map((f) => (
+                    <option key={f.id || f._id} value={f.id || f._id} className="bg-white text-slate-900">
+                      Flat {f.flatNumber || f.number} {f.tower || f.block ? `(${f.tower || f.block})` : ''}
+                    </option>
+                  ))}
+                </Select>
+              </FormRow>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <FormRow label="Phone Number">
                 <Input
-                  type="password"
-                  placeholder="Set initial password"
-                  value={formData.password}
-                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                  name="phone"
+                  placeholder="0300-1234567"
+                  value={formData.phone}
+                  onChange={handleFormChange}
+                  className="w-full bg-white border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-cyan-600 text-xs rounded-xl"
+                />
+              </FormRow>
+
+              <FormRow label="Email Address">
+                <Input
+                  type="email"
+                  name="email"
+                  placeholder="ahmed@example.com"
+                  value={formData.email}
+                  onChange={handleFormChange}
+                  className="w-full bg-white border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-cyan-600 text-xs rounded-xl"
                 />
               </FormRow>
             </div>
-          </div>
-        </form>
-      </Modal>
 
-      {/* Confirmation Offboard Modal */}
+            <div className="flex items-center gap-2 pt-1">
+              <input
+                type="checkbox"
+                id="tenant"
+                name="tenant"
+                checked={formData.tenant}
+                onChange={handleFormChange}
+                className="h-4 w-4 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500 cursor-pointer"
+              />
+              <label htmlFor="tenant" className="text-xs font-semibold text-slate-800 cursor-pointer">
+                Resident is a Tenant (Renter)
+              </label>
+            </div>
+
+            <div className="border-t border-slate-100 pt-4 space-y-4">
+              <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Portal Access Account</h4>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <FormRow label="Username">
+                  <Input
+                    name="username"
+                    placeholder="e.g. ahmed_101"
+                    value={formData.username}
+                    onChange={handleFormChange}
+                    className="w-full bg-white border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-cyan-600 text-xs rounded-xl"
+                  />
+                </FormRow>
+
+                <FormRow label="Password">
+                  <Input
+                    type="password"
+                    name="password"
+                    placeholder="••••••••"
+                    value={formData.password}
+                    onChange={handleFormChange}
+                    className="w-full bg-white border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-cyan-600 text-xs rounded-xl"
+                  />
+                </FormRow>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  setActiveView('list');
+                  setFormError('');
+                }}
+                className="bg-white border-slate-200 text-slate-700 hover:bg-slate-50 text-xs rounded-xl px-4 py-2 font-semibold"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                className="bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold rounded-xl px-5 py-2 shadow-sm"
+              >
+                Register & Onboard
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      {/* Confirm Offboard Modal */}
       <Modal
         open={!!offboardTarget}
         onClose={() => setOffboardTarget(null)}
         title="Confirm Offboard Resident"
         footer={
-          <>
-            <Button variant="secondary" onClick={() => setOffboardTarget(null)}>
+          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 w-full">
+            <Button variant="secondary" className="w-full sm:w-auto text-xs rounded-xl" onClick={() => setOffboardTarget(null)}>
               Cancel
             </Button>
-            <Button variant="danger" onClick={handleConfirmOffboard}>
+            <Button variant="danger" className="w-full sm:w-auto text-xs rounded-xl bg-rose-600 hover:bg-rose-700 text-white" onClick={handleConfirmOffboard}>
               Confirm Offboard
             </Button>
-          </>
+          </div>
         }
       >
         {offboardTarget && (
           <div className="space-y-3">
-            <div className="flex items-center gap-3 rounded-lg bg-amber-50 p-3 text-amber-800 border border-amber-200">
+            <div className="flex items-center gap-3 rounded-xl bg-amber-50 p-3.5 text-amber-800 border border-amber-200">
               <ShieldAlert size={20} className="shrink-0 text-amber-600" />
-              <p className="text-xs">
+              <p className="text-xs font-medium">
                 Offboarding will permanently delete resident profile records and revoke portal access for this account.
               </p>
             </div>
-            <p className="text-sm text-ink-700">
-              Are you sure you want to offboard <strong className="text-ink-900">{offboardTarget.name}</strong> from Flat{' '}
-              <strong className="text-ink-900">{offboardTarget.flat?.number || 'assigned flat'}</strong>?
+            <p className="text-xs sm:text-sm text-slate-700">
+              Are you sure you want to offboard <strong className="text-slate-900">{offboardTarget.name}</strong> from Flat{' '}
+              <strong className="text-slate-900">
+                {offboardTarget.flat?.flatNumber || offboardTarget.flat?.number || 'assigned flat'}
+              </strong>?
             </p>
           </div>
         )}

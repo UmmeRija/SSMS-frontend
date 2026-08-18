@@ -15,13 +15,35 @@ import { createComplaint } from '../../services/complaintService';
 import { listStaff } from '../../services/staffService';
 import { useCollection } from '../../hooks/useCollection';
 import { formatDateTime } from '../../utils/format';
+import { toast } from '../../components/ui/Toast';
+import { addNotification } from '../../utils/notifications';
 
 const CATEGORIES = ['Plumbing', 'Electrical', 'Elevator', 'Cleaning', 'Security', 'Other'];
 
+function displayCategory(value) {
+  const raw = String(value || '').trim().toLowerCase();
+  const map = {
+    plumbing: 'Plumbing',
+    electrical: 'Electrical',
+    elevator: 'Elevator',
+    cleaning: 'Cleaning',
+    security: 'Security',
+    pest_control: 'Pest Control',
+    other: 'Other',
+  };
+  return map[raw] || (value || 'Other');
+}
+
 export default function Complaints() {
   const { user } = useAuth();
-  const resident = getResidentByUserId(user?.id);
-  const residentId = resident?.id;
+  const residents = useCollection('residents');
+  const fallbackResident = user && user.role === 'resident'
+    ? { id: user.id || user._id, userId: user.id || user._id, flatId: user.flatId, name: user.name, email: user.email }
+    : null;
+  const resident = residents.find((r) => r.userId === user?.id || r.id === user?.id || r._id === user?._id)
+    || fallbackResident
+    || (user?.id ? getResidentByUserId(user.id) : null);
+  const residentId = resident?.id || resident?._id || resident?.userId || user?.id || user?._id;
   const flatId = resident?.flatId || user?.flatId;
 
   const complaints = useCollection('complaints');
@@ -29,6 +51,8 @@ export default function Complaints() {
 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [selectedComplaint, setSelectedComplaint] = useState(null);
+  const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
 
   const [category, setCategory] = useState('Plumbing');
   const [description, setDescription] = useState('');
@@ -37,7 +61,12 @@ export default function Complaints() {
   const residentComplaints = useMemo(() => {
     if (!residentId) return [];
     return complaints
-      .filter((c) => c.residentId === residentId)
+      .filter((c) => {
+        const complaintResidentId = c.residentId && typeof c.residentId === 'object'
+          ? (c.residentId._id || c.residentId.id)
+          : c.residentId;
+        return String(complaintResidentId || '') === String(residentId);
+      })
       .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
   }, [complaints, residentId]);
 
@@ -45,6 +74,8 @@ export default function Complaints() {
     setCategory('Plumbing');
     setDescription('');
     setPhotoName('');
+    setError('');
+    setSuccessMessage('');
     setIsCreateOpen(true);
   }
 
@@ -57,26 +88,64 @@ export default function Complaints() {
     }
   }
 
-  function handleCreateSubmit(e) {
+  async function handleCreateSubmit(e) {
     e.preventDefault();
-    if (!residentId || !flatId || !description.trim()) return;
+    setError('');
 
-    createComplaint({
-      residentId,
-      flatId,
-      category,
-      description: description.trim(),
-      photo: photoName || null,
-    });
+    if (!residentId) {
+      setError('Resident record not found. Please contact administration.');
+      return;
+    }
+    if (!flatId) {
+      setError('Flat information not found. Please contact administration.');
+      return;
+    }
+    if (!description.trim()) {
+      setError('Please provide a description for the complaint.');
+      return;
+    }
 
-    setIsCreateOpen(false);
+    try {
+      await createComplaint({
+        residentId,
+        flatId,
+        category,
+        description: description.trim(),
+        photo: photoName || null,
+      });
+      setIsCreateOpen(false);
+      setError('');
+      setSuccessMessage('Complaint submitted successfully. Admin has been notified.');
+      toast('success', 'Complaint submitted successfully. Admin has been notified.');
+      addNotification({
+        title: 'New complaint received',
+        message: `${user?.name || 'A resident'} submitted a ${category.toLowerCase()} complaint.`,
+        targetRole: 'admin',
+        type: 'warning',
+      });
+      complaints.refetch && complaints.refetch();
+    } catch (err) {
+      console.error('Failed to create complaint:', err);
+      setError(err.message || 'Failed to submit complaint. Please try again.');
+    }
   }
 
   function getTechnicianInfo(staffId) {
     if (!staffId) return null;
-    const staffMember = staffList.find((s) => s.id === staffId);
+
+    if (typeof staffId === 'object') {
+      const staffName = staffId.name || 'Staff Member';
+      const specialty = staffId.specialty || staffId.role || 'General';
+      return `${staffName} (${specialty})`;
+    }
+
+    const staffMember = staffList.find((s) => {
+      const candidateId = s.id || s._id || s.userId;
+      return String(candidateId) === String(staffId);
+    });
+
     if (!staffMember) return staffId;
-    return `${staffMember.name} (${staffMember.specialty})`;
+    return `${staffMember.name} (${staffMember.specialty || staffMember.role || 'General'})`;
   }
 
   return (
@@ -85,12 +154,18 @@ export default function Complaints() {
         title="Complaints & Maintenance"
         description="Raise tickets for maintenance issues and track their resolution status."
         action={
-          <Button onClick={handleOpenCreate}>
+          <Button className={"bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold rounded-lg shadow-sm flex items-center gap-1.5 px-4 py-2.5 transition-all active:scale-95"} onClick={handleOpenCreate} >
             <Plus size={18} />
             New Complaint
           </Button>
         }
       />
+
+      {successMessage && (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+          {successMessage}
+        </div>
+      )}
 
       {residentComplaints.length === 0 ? (
         <Card>
@@ -121,8 +196,8 @@ export default function Complaints() {
               >
                 <CardBody className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <Badge tone="neutral">{complaint.category}</Badge>
-                    <Badge>{complaint.status}</Badge>
+                    <Badge tone="neutral">{displayCategory(complaint.category)}</Badge>
+                    <Badge>{String(complaint.status || 'Pending').replace(/-/g, ' ')}</Badge>
                   </div>
 
                   <p className="text-sm text-ink-800 font-medium line-clamp-3 leading-relaxed">
@@ -167,12 +242,17 @@ export default function Complaints() {
             <Button variant="ghost" onClick={() => setIsCreateOpen(false)}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={handleCreateSubmit}>
+            <Button className={"bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold rounded-lg shadow-sm flex items-center gap-1.5 px-4 py-2.5 transition-all active:scale-95"} variant="primary" onClick={handleCreateSubmit}>
               Submit Ticket
             </Button>
           </>
         }
       >
+        {error && (
+          <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+            {error}
+          </div>
+        )}
         <form onSubmit={handleCreateSubmit} className="space-y-4">
           <FormRow label="Category">
             <Select value={category} onChange={(e) => setCategory(e.target.value)}>
@@ -216,8 +296,8 @@ export default function Complaints() {
           <div className="space-y-6">
             <div className="flex items-center justify-between border-b border-ink-100 pb-3">
               <div className="flex items-center gap-2">
-                <Badge tone="neutral">{selectedComplaint.category}</Badge>
-                <Badge>{selectedComplaint.status}</Badge>
+                <Badge tone="neutral">{displayCategory(selectedComplaint.category)}</Badge>
+                <Badge>{String(selectedComplaint.status || 'Pending').replace(/-/g, ' ')}</Badge>
               </div>
               <span className="text-xs text-ink-500">{formatDateTime(selectedComplaint.createdAt)}</span>
             </div>

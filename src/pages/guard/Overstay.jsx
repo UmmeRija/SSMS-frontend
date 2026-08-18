@@ -25,6 +25,7 @@ function formatDuration(checkInStr, checkOutStr) {
 
 export default function Overstay() {
   const gateLogs = useCollection('gateLogs') || [];
+  const flats = useCollection('flats') || [];
   const [filterActiveOnly, setFilterActiveOnly] = useState(true);
 
   const activeOverstays = gateLogs.filter((log) => log.overstay && !log.checkOut);
@@ -113,7 +114,10 @@ export default function Overstay() {
                 </thead>
                 <tbody className="divide-y divide-ink-100">
                   {displayedLogs.map((log) => {
-                    const flat = getFlat(log.flatId);
+                    const flat = flats.find((item) => {
+                      const candidateId = item.id || item._id;
+                      return String(candidateId || '') === String(log.flatId || '');
+                    }) || null;
                     const isInside = !log.checkOut;
                     const duration = formatDuration(log.checkIn, log.checkOut);
 

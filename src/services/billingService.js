@@ -1,61 +1,46 @@
-import { getCollection, updateCollection } from '../data/db';
-import { makeId } from '../utils/id';
+import { apiClient } from './apiClient';
+import { addNotification } from '../utils/notifications';
 
-export function listBills() {
-  return getCollection('bills');
+export async function listBills() {
+  const data = await apiClient.get('/api/maintenance/all');
+  return data.bills || [];
 }
 
-export function getBillsForFlat(flatId) {
-  return getCollection('bills')
-    .filter((b) => b.flatId === flatId)
-    .sort((a, b) => new Date(b.period) - new Date(a.period));
+export async function getBillsForFlat(flatId) {
+  // Can combine current and history if necessary, or just fetch all and filter,
+  // but let's assume we can fetch history which should include all for the flat.
+  // Actually, the API seems to separate current and history. Let's fetch history.
+  const data = await apiClient.get(`/api/maintenance/history/${flatId}`);
+  return data.bills || [];
 }
 
-export function payBill(billId) {
-  return updateCollection('bills', (bills) =>
-    bills.map((b) => (b.id === billId ? { ...b, paymentStatus: 'Paid', paidOn: new Date().toISOString() } : b))
-  );
+export async function payBill(billId) {
+  const data = await apiClient.put(`/api/maintenance/pay/${billId}`, {});
+  return data;
 }
 
-export function markOverdueBills() {
-  const now = new Date();
-  return updateCollection('bills', (bills) =>
-    bills.map((b) => {
-      if (b.paymentStatus === 'Unpaid' && new Date(b.dueDate) < now) {
-        return { ...b, paymentStatus: 'Overdue' };
-      }
-      return b;
-    })
-  );
+export async function markOverdueBills() {
+  // Apply penalties endpoint matches this behavior
+  const data = await apiClient.post('/api/maintenance/penalties', {});
+  return data;
 }
 
-export function generateMonthlyBill(flatId, breakdown) {
-  const water = breakdown?.water ?? 1200;
-  const security = breakdown?.security ?? 3000;
-  const repairs = breakdown?.repairs ?? 1500;
-  const other = breakdown?.other ?? 2500;
-  const dueDate = new Date();
-  dueDate.setDate(dueDate.getDate() + 14);
+export async function generateMonthlyBill(flatId, breakdown) {
+  const data = await apiClient.post('/api/maintenance/generate', { flatId, ...breakdown });
 
-  const bill = {
-    id: makeId('bill'),
-    flatId,
-    period: new Date().toISOString(),
-    amountDue: water + security + repairs + other,
-    dueDate: dueDate.toISOString(),
-    paymentStatus: 'Unpaid',
-    paidOn: null,
-    breakdown: { water, security, repairs, other },
-  };
-  updateCollection('bills', (bills) => [bill, ...bills]);
-  return bill;
+  if (data?.status !== false) {
+    addNotification({
+      title: 'Maintenance Bill Generated',
+      message: `A new maintenance bill has been generated for ${breakdown?.month || 'this month'}. Please check your billing section.`,
+      targetRole: 'resident',
+      type: 'info',
+    });
+  }
+
+  return data.bill;
 }
 
-export function collectionSummary() {
-  const bills = getCollection('bills');
-  const totalDue = bills.reduce((sum, b) => sum + b.amountDue, 0);
-  const collected = bills.filter((b) => b.paymentStatus === 'Paid').reduce((sum, b) => sum + b.amountDue, 0);
-  const overdue = bills.filter((b) => b.paymentStatus === 'Overdue').reduce((sum, b) => sum + b.amountDue, 0);
-  const pending = totalDue - collected - overdue;
-  return { totalDue, collected, overdue, pending };
+export async function collectionSummary() {
+  const data = await apiClient.get('/api/maintenance/collection-report');
+  return data.summary || { totalDue: 0, collected: 0, overdue: 0, pending: 0 };
 }

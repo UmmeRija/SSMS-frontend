@@ -1,7 +1,17 @@
 import { Link } from 'react-router-dom';
-import { Building, ArrowLeft } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
+import { LogoWordmark } from '../components/Logo';
 
 const sections = [
+  {
+    title: 'Public',
+    routes: [
+      ['Homepage', '/'],
+      ['About', '/about'],
+      ['Sign In', '/login'],
+      ['Sitemap', '/sitemap'],
+    ],
+  },
   {
     title: 'Resident',
     routes: [
@@ -41,24 +51,23 @@ export default function Sitemap() {
   return (
     <div className="min-h-screen bg-ink-50 px-4 py-10">
       <div className="mx-auto max-w-4xl">
-        <Link to="/login" className="inline-flex items-center gap-1.5 text-sm text-ink-500 hover:text-ink-700">
-          <ArrowLeft size={15} /> Back to sign in
+        <Link to="/" className="inline-flex items-center gap-1.5 text-sm text-ink-500 transition-colors hover:text-ink-700">
+          <ArrowLeft size={15} /> Back to home
         </Link>
 
-        <div className="mt-4 flex items-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-md bg-brand-600 text-white">
-            <Building size={18} />
-          </div>
-          <div>
-            <h1 className="text-lg font-semibold text-ink-900">SmartSociety — Sitemap</h1>
-            <p className="text-sm text-ink-500">Every screen in the application, grouped by role.</p>
-          </div>
+        <div className="mt-4">
+          <LogoWordmark size={36} subText="Clifton Heights Society" />
         </div>
 
-        <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <h1 className="mt-6 text-xl font-semibold text-ink-900">Sitemap</h1>
+        <p className="mt-1 text-sm text-ink-500">Every page in the app, grouped by role.</p>
+
+        <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
           {sections.map((section) => (
             <div key={section.title} className="rounded-lg border border-ink-200 bg-white p-4">
-              <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-brand-700">{section.title}</h2>
+              <h2 className={`mb-3 text-sm font-semibold uppercase tracking-wide ${section.title === 'Public' ? 'text-ink-500' : 'text-brand-700'}`}>
+                {section.title}
+              </h2>
               <ul className="space-y-1.5">
                 {section.routes.map(([label, path]) => (
                   <li key={path}>
@@ -73,7 +82,7 @@ export default function Sitemap() {
         </div>
 
         <p className="mt-8 text-center text-xs text-ink-400">
-          Log in with a matching role account to open any of the pages above.
+          Public pages are open to everyone. Role-specific pages need a matching account.
         </p>
       </div>
     </div>

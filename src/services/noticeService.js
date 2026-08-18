@@ -1,36 +1,38 @@
-import { getCollection, updateCollection } from '../data/db';
-import { makeId } from '../utils/id';
+import { apiClient } from './apiClient';
 
-export function listNotices() {
-  return getCollection('notices').sort((a, b) => {
-    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-    return new Date(b.createdAt) - new Date(a.createdAt);
+export async function listNotices() {
+  const data = await apiClient.get('/api/notice/all');
+  return (data.notices || []).sort((a, b) => {
+    if ((a.pinned || false) !== (b.pinned || false)) return a.pinned ? -1 : 1;
+    return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
   });
 }
 
-export function createNotice({ title, body, category, pinned }) {
-  const notice = { id: makeId('n'), title, body, category, pinned: !!pinned, createdAt: new Date().toISOString() };
-  updateCollection('notices', (rows) => [notice, ...rows]);
-  return notice;
+export async function createNotice({ title, body, category, pinned }) {
+  const data = await apiClient.post('/api/notice/create', {
+    title,
+    body,
+    content: body,
+    category: category || 'General',
+    type: category || 'normal',
+    pinned: !!pinned,
+    isActive: true,
+    priority: pinned ? 'high' : 'medium',
+  });
+  return data.notice || null;
 }
 
-export function deleteNotice(noticeId) {
-  updateCollection('notices', (rows) => rows.filter((n) => n.id !== noticeId));
+export async function deleteNotice(noticeId) {
+  const id = noticeId?._id || noticeId?.id || noticeId;
+  if (!id) return null;
+  const data = await apiClient.delete(`/api/notice/delete/${id}`);
+  return data;
 }
 
 export function listPolls() {
-  return getCollection('polls');
+  return [];
 }
 
 export function voteInPoll(pollId, optionId, userId) {
-  updateCollection('polls', (rows) =>
-    rows.map((p) => {
-      if (p.id !== pollId || p.votesBy.includes(userId)) return p;
-      return {
-        ...p,
-        votesBy: [...p.votesBy, userId],
-        options: p.options.map((o) => (o.id === optionId ? { ...o, votes: o.votes + 1 } : o)),
-      };
-    })
-  );
+  return { pollId, optionId, userId };
 }

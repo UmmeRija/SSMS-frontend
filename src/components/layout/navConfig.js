@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, UserCircle, Receipt, QrCode, Wrench, CalendarClock,
   Megaphone, PhoneCall, ScanLine, ShieldAlert, ClipboardList, Building2,
-  Landmark, Siren,
+  Landmark, Siren, Users,
 } from 'lucide-react';
 
 export const navByRole = {
@@ -23,7 +23,8 @@ export const navByRole = {
   ],
   admin: [
     { to: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { to: '/admin/residents', label: 'Residents & Flats', icon: Building2 },
+    { to: '/admin/residents', label: 'Residents', icon: Users },
+    { to: '/admin/flats', label: 'Flats', icon: Building2 },
     { to: '/admin/billing', label: 'Billing Engine', icon: Landmark },
     { to: '/admin/helpdesk', label: 'Helpdesk Routing', icon: Wrench },
     { to: '/admin/security-logs', label: 'Security Logs', icon: ShieldAlert },

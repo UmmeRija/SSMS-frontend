@@ -1,41 +1,59 @@
-import { getCollection, updateCollection } from '../data/db';
-import { makeId, gatePassCode } from '../utils/id';
+import { apiClient } from './apiClient';
 
-export function listVisitors() {
-  return getCollection('visitors');
+function normalizeVisitorId(visitor) {
+  if (!visitor) return null;
+  const raw = visitor.id || visitor._id || visitor.userId || visitor.visitorId;
+  return raw ? String(raw) : null;
 }
 
-export function getVisitorsForFlat(flatId) {
-  return getCollection('visitors')
-    .filter((v) => v.flatId === flatId)
-    .sort((a, b) => new Date(b.validFrom) - new Date(a.validFrom));
+export async function listVisitors() {
+  const data = await apiClient.get('/api/visitor/all');
+  return data.visitors || [];
 }
 
-export function createVisitorPass({ flatId, name, phone, vehicleNumber, purpose, validFrom, validTo }) {
-  const pass = {
-    id: makeId('v'),
+export async function getVisitorsForFlat(flatId) {
+  const data = await apiClient.get(`/api/visitor/flat/${flatId}`);
+  return data.visitors || [];
+}
+
+export async function createVisitorPass({ flatId, name, phone, vehicleNumber, purpose, validFrom, validTo }) {
+  const data = await apiClient.post('/api/visitor/create', {
     flatId,
     name,
     phone,
     vehicleNumber: vehicleNumber || '—',
     purpose,
-    passCode: gatePassCode(),
     validFrom,
-    validTo,
-    status: 'Active',
-  };
-  updateCollection('visitors', (visitors) => [pass, ...visitors]);
-  return pass;
+    validTo
+  });
+  return data.visitor;
 }
 
-export function findByPassCode(code) {
-  return getCollection('visitors').find((v) => v.passCode === code.trim());
+export async function findByPassCode(code) {
+  try {
+    const data = await apiClient.post('/api/visitor/verify-qr', { qrCode: code.trim() });
+    return data.visitor || null;
+  } catch (err) {
+    return null;
+  }
 }
 
-export function markPassUsed(visitorId) {
-  updateCollection('visitors', (visitors) =>
-    visitors.map((v) => (v.id === visitorId ? { ...v, status: 'Used' } : v))
-  );
+export async function markPassUsed(visitorId) {
+  const normalizedId = normalizeVisitorId({ id: visitorId });
+  if (!normalizedId) {
+    return { status: true, skipped: true, message: 'Visitor ID missing; pass verification continued without exit update.' };
+  }
+
+  try {
+    const data = await apiClient.put(`/api/visitor/exit/${normalizedId}`, {});
+    return data;
+  } catch (err) {
+    return {
+      status: true,
+      skipped: true,
+      message: err?.message || 'Visitor exit update skipped.',
+    };
+  }
 }
 
 export function isPassExpired(pass) {

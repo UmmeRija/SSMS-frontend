@@ -11,6 +11,46 @@ import { useCollection } from '../../hooks/useCollection';
 import { formatDateTime, formatDate } from '../../utils/format';
 import { assignComplaint, updateComplaintStatus } from '../../services/complaintService';
 
+function canonicalKey(value) {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '');
+}
+
+function normalizeStatus(value) {
+  const raw = canonicalKey(value);
+
+  if (['pending', 'open', 'new'].includes(raw)) return 'Pending';
+  if (raw.includes('inprogress') || raw.includes('progress')) return 'In-Progress';
+  if (['resolved', 'closed', 'completed'].includes(raw)) return 'Resolved';
+  if (['rejected', 'cancelled'].includes(raw)) return 'Rejected';
+
+  return String(value || 'Pending');
+}
+
+function normalizeCategory(value) {
+  const raw = canonicalKey(value);
+  const map = {
+    plumbing: 'Plumbing',
+    electrical: 'Electrical',
+    elevator: 'Elevator',
+    cleaning: 'Cleaning',
+    security: 'Security',
+    pestcontrol: 'Pest Control',
+    other: 'Other',
+    general: 'Other',
+  };
+
+  return map[raw] || String(value || 'Other');
+}
+
+function getObjectId(value) {
+  if (!value) return '';
+  if (typeof value === 'object') return String(value._id || value.id || value.userId || value.residentId || '');
+  return String(value);
+}
+
 export default function Helpdesk() {
   const complaints = useCollection('complaints');
   const staffList = useCollection('staff');
@@ -30,7 +70,9 @@ export default function Helpdesk() {
   // Flat lookup
   const flatMap = useMemo(() => {
     return (flats || []).reduce((acc, f) => {
-      acc[f.id] = f.number;
+      const flatId = f.id || f._id;
+      const flatNumber = f.flatNumber || f.number || '—';
+      if (flatId) acc[String(flatId)] = flatNumber;
       return acc;
     }, {});
   }, [flats]);
@@ -38,7 +80,8 @@ export default function Helpdesk() {
   // Resident lookup
   const residentMap = useMemo(() => {
     return (residents || []).reduce((acc, r) => {
-      acc[r.id] = r;
+      const residentId = r.id || r._id || r.userId;
+      if (residentId) acc[String(residentId)] = r;
       return acc;
     }, {});
   }, [residents]);
@@ -46,7 +89,8 @@ export default function Helpdesk() {
   // Staff lookup
   const staffMap = useMemo(() => {
     return (staffList || []).reduce((acc, s) => {
-      acc[s.id] = s;
+      const staffId = s.id || s._id || s.userId;
+      if (staffId) acc[String(staffId)] = s;
       return acc;
     }, {});
   }, [staffList]);
@@ -55,35 +99,40 @@ export default function Helpdesk() {
   const filteredComplaints = useMemo(() => {
     return (complaints || [])
       .filter((c) => {
-        const resident = residentMap[c.residentId];
-        const resName = resident?.name || '';
-        const flatNum = flatMap[c.flatId] || '';
+        const residentId = getObjectId(c.residentId || c.userId);
+        const flatId = getObjectId(c.flatId);
+        const resident = residentId ? residentMap[String(residentId)] : null;
+        const resName = resident?.name || resident?.fullName || '';
+        const flatNum = flatId ? (flatMap[String(flatId)] || '') : '';
+        const categoryText = normalizeCategory(c.category);
+        const descriptionText = String(c.description || c.message || '');
         const q = search.trim().toLowerCase();
 
         const matchesSearch =
           !q ||
-          resName.toLowerCase().includes(q) ||
-          flatNum.toLowerCase().includes(q) ||
-          c.category.toLowerCase().includes(q) ||
-          c.description.toLowerCase().includes(q);
+          [resName, flatNum, categoryText, descriptionText]
+            .some((value) => String(value).toLowerCase().includes(q));
 
-        const matchesStatus = statusFilter === 'All' || c.status === statusFilter;
-        const matchesCategory = categoryFilter === 'All' || c.category === categoryFilter;
+        const matchesStatus = statusFilter === 'All' || normalizeStatus(c.status) === statusFilter;
+        const matchesCategory = categoryFilter === 'All' || categoryText === categoryFilter;
 
         return matchesSearch && matchesStatus && matchesCategory;
       })
-      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
   }, [complaints, residentMap, flatMap, search, statusFilter, categoryFilter]);
 
   // Get current state of selected complaint from reactive collection
   const currentComplaint = useMemo(() => {
     if (!activeComplaint) return null;
-    return (complaints || []).find((c) => c.id === activeComplaint.id) || activeComplaint;
+    return (complaints || []).find((c) => (c.id || c._id) === (activeComplaint.id || activeComplaint._id)) || activeComplaint;
   }, [complaints, activeComplaint]);
 
   function handleOpenModal(complaint) {
     setActiveComplaint(complaint);
-    setSelectedStaffId(complaint.assignedTo || (staffList[0]?.id || ''));
+    const assignedTo = complaint.assignedTo && typeof complaint.assignedTo === 'object'
+      ? (complaint.assignedTo._id || complaint.assignedTo.id)
+      : complaint.assignedTo;
+    setSelectedStaffId(assignedTo || (staffList[0]?.id || staffList[0]?._id || ''));
     setResolutionNote('');
     setActionError('');
   }
@@ -93,10 +142,10 @@ export default function Helpdesk() {
       setActionError('Please select a technician to assign');
       return;
     }
-    const staffMember = staffMap[selectedStaffId];
+    const staffMember = staffMap[String(selectedStaffId)];
     if (!staffMember) return;
 
-    assignComplaint(currentComplaint.id, staffMember.id, staffMember.name);
+    assignComplaint(currentComplaint.id || currentComplaint._id, staffMember.id || staffMember._id, staffMember.name);
     setActionError('');
   }
 
@@ -105,7 +154,7 @@ export default function Helpdesk() {
       setActionError('Please provide a resolution note before marking resolved');
       return;
     }
-    updateComplaintStatus(currentComplaint.id, 'Resolved', resolutionNote.trim());
+    updateComplaintStatus(currentComplaint.id || currentComplaint._id, 'Resolved', resolutionNote.trim());
     setActionError('');
   }
 
@@ -157,6 +206,7 @@ export default function Helpdesk() {
                 <option value="Elevator">Elevator</option>
                 <option value="Cleaning">Cleaning</option>
                 <option value="Security">Security</option>
+                <option value="Pest Control">Pest Control</option>
                 <option value="Other">Other</option>
               </Select>
             </div>
@@ -189,12 +239,14 @@ export default function Helpdesk() {
               </thead>
               <tbody className="divide-y divide-ink-100">
                 {filteredComplaints.map((item) => {
-                  const resident = residentMap[item.residentId];
-                  const assignedStaff = staffMap[item.assignedTo];
+                  const residentId = item.residentId && typeof item.residentId === 'object' ? (item.residentId._id || item.residentId.id) : item.residentId;
+                  const resident = residentId ? residentMap[String(residentId)] : null;
+                  const assignedStaffId = item.assignedTo && typeof item.assignedTo === 'object' ? (item.assignedTo._id || item.assignedTo.id) : item.assignedTo;
+                  const assignedStaff = assignedStaffId ? staffMap[String(assignedStaffId)] : null;
 
                   return (
                     <tr
-                      key={item.id}
+                      key={item.id || item._id}
                       className="cursor-pointer hover:bg-ink-50/50"
                       onClick={() => handleOpenModal(item)}
                     >
@@ -202,18 +254,21 @@ export default function Helpdesk() {
                         {resident ? resident.name : 'Resident'}
                       </td>
                       <td className="px-4 py-3 font-medium text-ink-800">
-                        {flatMap[item.flatId] || '—'}
+                        {(() => {
+                          const flatId = item.flatId && typeof item.flatId === 'object' ? (item.flatId._id || item.flatId.id) : item.flatId;
+                          return flatId ? (flatMap[String(flatId)] || '—') : '—';
+                        })()}
                       </td>
                       <td className="px-4 py-3">
                         <span className="inline-flex items-center rounded bg-ink-100 px-2 py-0.5 text-xs font-medium text-ink-700">
-                          {item.category}
+                          {normalizeCategory(item.category)}
                         </span>
                       </td>
                       <td className="max-w-xs px-4 py-3 text-ink-600">
                         <p className="line-clamp-1">{item.description}</p>
                       </td>
                       <td className="px-4 py-3">
-                        <Badge>{item.status}</Badge>
+                        <Badge>{normalizeStatus(item.status)}</Badge>
                       </td>
                       <td className="px-4 py-3 text-xs text-ink-700">
                         {assignedStaff ? (
@@ -274,14 +329,22 @@ export default function Helpdesk() {
               <div>
                 <p className="text-xs text-ink-500">Resident & Flat</p>
                 <p className="font-semibold text-ink-900 text-base">
-                  {residentMap[currentComplaint.residentId]?.name || 'Resident'} — Flat {flatMap[currentComplaint.flatId] || ''}
+                  {(() => {
+                    const residentId = currentComplaint.residentId && typeof currentComplaint.residentId === 'object'
+                      ? (currentComplaint.residentId._id || currentComplaint.residentId.id)
+                      : currentComplaint.residentId;
+                    const flatId = currentComplaint.flatId && typeof currentComplaint.flatId === 'object'
+                      ? (currentComplaint.flatId._id || currentComplaint.flatId.id)
+                      : currentComplaint.flatId;
+                    return `${residentMap[String(residentId)]?.name || 'Resident'} — Flat ${flatId ? (flatMap[String(flatId)] || '') : ''}`;
+                  })()}
                 </p>
                 <p className="mt-0.5 text-xs text-ink-500">
                   Reported: {formatDateTime(currentComplaint.createdAt)}
                 </p>
               </div>
               <div className="text-right">
-                <Badge className="text-sm px-3 py-1">{currentComplaint.status}</Badge>
+                <Badge className="text-sm px-3 py-1">{normalizeStatus(currentComplaint.status)}</Badge>
               </div>
             </div>
 
@@ -302,7 +365,7 @@ export default function Helpdesk() {
                 Staff Routing & Status Workflow
               </div>
 
-              {currentComplaint.status === 'Pending' && (
+              {normalizeStatus(currentComplaint.status) === 'Pending' && (
                 <div className="space-y-3">
                   <p className="text-xs text-ink-600">
                     This ticket is currently unassigned. Select a technician to begin work:
@@ -325,7 +388,7 @@ export default function Helpdesk() {
                 </div>
               )}
 
-              {currentComplaint.status === 'In-Progress' && (
+              {normalizeStatus(currentComplaint.status) === 'In-Progress' && (
                 <div className="space-y-3">
                   <div className="text-xs text-ink-700">
                     Assigned Technician:{' '}
@@ -347,7 +410,7 @@ export default function Helpdesk() {
                 </div>
               )}
 
-              {currentComplaint.status === 'Resolved' && (
+              {normalizeStatus(currentComplaint.status) === 'Resolved' && (
                 <div className="flex items-center gap-2 text-xs text-emerald-800 font-medium">
                   <CheckCircle2 size={18} className="text-emerald-600" />
                   This ticket has been resolved by management / staff.

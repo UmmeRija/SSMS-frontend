@@ -10,13 +10,37 @@ import PageHeader from '../../components/ui/PageHeader';
 import { useCollection } from '../../hooks/useCollection';
 import { formatPKR, formatDate, formatDateTime } from '../../utils/format';
 
+function normalizeComplaintCategory(value) {
+  const raw = String(value ?? '').trim().toLowerCase();
+  if (!raw) return 'Other';
+
+  const map = {
+    plumbing: 'Plumbing',
+    electrical: 'Electrical',
+    elevator: 'Elevator',
+    cleaning: 'Cleaning',
+    security: 'Security',
+    pest_control: 'Other',
+    pestcontrol: 'Other',
+    other: 'Other',
+  };
+
+  const key = raw.replace(/[_\s-]+/g, '');
+  return map[key] || 'Other';
+}
+
+function isComplaintOpen(value) {
+  const status = String(value ?? '').trim().toLowerCase();
+  return !['resolved', 'closed'].includes(status) && status !== 'completed';
+}
+
 export default function Dashboard() {
-  const residents = useCollection('residents');
-  const bills = useCollection('bills');
-  const complaints = useCollection('complaints');
-  const visitors = useCollection('visitors');
-  const gateLogs = useCollection('gateLogs');
-  const flats = useCollection('flats');
+  const residents = useCollection('residents') || [];
+  const bills = useCollection('bills') || [];
+  const complaints = useCollection('complaints') || [];
+  const visitors = useCollection('visitors') || [];
+  const gateLogs = useCollection('gateLogs') || [];
+  const flats = useCollection('flats') || [];
 
   const flatMap = useMemo(() => {
     return (flats || []).reduce((acc, f) => {
@@ -38,7 +62,7 @@ export default function Dashboard() {
   }, [bills]);
 
   const openComplaintsCount = useMemo(() => {
-    return (complaints || []).filter((c) => c.status !== 'Resolved').length;
+    return (complaints || []).filter((c) => isComplaintOpen(c.status)).length;
   }, [complaints]);
 
   const activeVisitorsCount = useMemo(() => {
@@ -47,16 +71,16 @@ export default function Dashboard() {
 
   const collectionPieData = useMemo(() => {
     return [
-      { name: 'Collected', value: summary.collected, color: '#2d8a7d' },
-      { name: 'Pending', value: summary.pending, color: '#f59e0b' },
-      { name: 'Overdue', value: summary.overdue, color: '#ef4444' },
+      { name: 'Collected', value: summary.collected, color: '#0891b2' }, // Cyan 600
+      { name: 'Pending', value: summary.pending, color: '#d97706' },   // Amber 600
+      { name: 'Overdue', value: summary.overdue, color: '#e11d48' },   // Rose 600
     ];
   }, [summary]);
 
   const complaintCategoryData = useMemo(() => {
     const categories = ['Plumbing', 'Electrical', 'Elevator', 'Cleaning', 'Security', 'Other'];
     return categories.map((cat) => {
-      const count = (complaints || []).filter((c) => c.category === cat).length;
+      const count = (complaints || []).filter((c) => normalizeComplaintCategory(c.category) === cat).length;
       return { category: cat, count };
     });
   }, [complaints]);
@@ -74,10 +98,10 @@ export default function Dashboard() {
   }, [gateLogs]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-h-screen bg-slate-100 p-4 sm:p-6 text-slate-800">
       <PageHeader
-        title="Admin Overview"
-        description="Real-time society management metrics, collections, complaints, and security activity."
+        title={<span className="text-slate-900 font-bold">Admin Overview</span>}
+        description={<span className="text-slate-500 text-sm">Real-time society management metrics, collections, complaints, and security activity.</span>}
       />
 
       {/* 4 Stat Cards */}
@@ -88,6 +112,7 @@ export default function Dashboard() {
           icon={Users}
           tone="brand"
           hint={`${flats.length} total flats`}
+          className="bg-white border-slate-200 text-slate-800"
         />
         <StatCard
           label="Monthly Collection"
@@ -95,6 +120,7 @@ export default function Dashboard() {
           icon={DollarSign}
           tone="brand"
           hint={`Of ${formatPKR(summary.totalDue)} billed`}
+          className="bg-white border-slate-200 text-slate-800"
         />
         <StatCard
           label="Open Complaints"
@@ -102,6 +128,7 @@ export default function Dashboard() {
           icon={AlertCircle}
           tone={openComplaintsCount > 0 ? 'warning' : 'neutral'}
           hint="Requires technician action"
+          className="bg-white border-slate-200 text-slate-800"
         />
         <StatCard
           label="Active Visitor Passes"
@@ -109,23 +136,25 @@ export default function Dashboard() {
           icon={Ticket}
           tone="neutral"
           hint="Currently valid visitor passes"
+          className="bg-white border-slate-200 text-slate-800"
         />
       </div>
 
       {/* Analytics Charts */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Collection Overview Chart */}
-        <Card>
+        <Card className="bg-white border-slate-200 rounded-2xl shadow-sm overflow-hidden">
           <CardHeader
-            title="Collection Overview"
-            subtitle="Breakdown of paid, pending, and overdue amounts"
+            title={<span className="text-slate-900 font-bold">Collection Overview</span>}
+            subtitle={<span className="text-slate-500 text-xs">Breakdown of paid, pending, and overdue amounts</span>}
             action={
-              <Button as={Link} to="/admin/billing" variant="ghost" size="sm">
+              <Button as={Link} to="/admin/billing" variant="ghost" size="sm" className="text-cyan-700 hover:text-cyan-800 hover:bg-slate-50">
                 Billing <ArrowRight size={14} className="ml-1" />
               </Button>
             }
+            className="border-b border-slate-100 pb-3"
           />
-          <CardBody>
+          <CardBody className="p-5">
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
@@ -139,22 +168,28 @@ export default function Dashboard() {
                     dataKey="value"
                   >
                     {collectionPieData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.color} />
+                      <Cell key={`cell-${index}`} fill={entry.color} stroke="#ffffff" strokeWidth={2} />
                     ))}
                   </Pie>
                   <Tooltip
                     formatter={(val) => [formatPKR(val), 'Amount']}
-                    contentStyle={{ borderRadius: '8px', border: '1px solid #d5d9de' }}
+                    contentStyle={{
+                      backgroundColor: '#ffffff',
+                      borderColor: '#e2e8f0',
+                      borderRadius: '12px',
+                      color: '#0f172a',
+                    }}
+                    itemStyle={{ color: '#0891b2' }}
                   />
                 </PieChart>
               </ResponsiveContainer>
             </div>
-            <div className="mt-2 flex justify-center gap-6 text-sm">
+            <div className="mt-3 flex flex-wrap justify-center gap-6 text-xs font-medium">
               {collectionPieData.map((item) => (
                 <div key={item.name} className="flex items-center gap-2">
                   <span className="h-3 w-3 rounded-full" style={{ backgroundColor: item.color }} />
-                  <span className="text-ink-600">{item.name}:</span>
-                  <span className="font-semibold text-ink-900">{formatPKR(item.value)}</span>
+                  <span className="text-slate-500">{item.name}:</span>
+                  <span className="font-bold text-slate-900">{formatPKR(item.value)}</span>
                 </div>
               ))}
             </div>
@@ -162,24 +197,32 @@ export default function Dashboard() {
         </Card>
 
         {/* Complaints Breakdown Chart */}
-        <Card>
+        <Card className="bg-white border-slate-200 rounded-2xl shadow-sm overflow-hidden">
           <CardHeader
-            title="Complaints by Category"
-            subtitle="Distribution of reported maintenance & service issues"
+            title={<span className="text-slate-900 font-bold">Complaints by Category</span>}
+            subtitle={<span className="text-slate-500 text-xs">Distribution of reported maintenance & service issues</span>}
             action={
-              <Button as={Link} to="/admin/helpdesk" variant="ghost" size="sm">
+              <Button as={Link} to="/admin/helpdesk" variant="ghost" size="sm" className="text-cyan-700 hover:text-cyan-800 hover:bg-slate-50">
                 Helpdesk <ArrowRight size={14} className="ml-1" />
               </Button>
             }
+            className="border-b border-slate-100 pb-3"
           />
-          <CardBody>
+          <CardBody className="p-5">
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={complaintCategoryData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <XAxis dataKey="category" tick={{ fontSize: 12, fill: '#687184' }} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#687184' }} />
-                  <Tooltip contentStyle={{ borderRadius: '8px', border: '1px solid #d5d9de' }} />
-                  <Bar dataKey="count" name="Complaints" fill="#2d8a7d" radius={[4, 4, 0, 0]} />
+                  <XAxis dataKey="category" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={{ stroke: '#cbd5e1' }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={{ stroke: '#cbd5e1' }} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#ffffff',
+                      borderColor: '#e2e8f0',
+                      borderRadius: '12px',
+                      color: '#0f172a',
+                    }}
+                  />
+                  <Bar dataKey="count" name="Complaints" fill="#0891b2" radius={[6, 6, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -190,34 +233,37 @@ export default function Dashboard() {
       {/* Recent Activity Section */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Latest Complaints */}
-        <Card>
+        <Card className="bg-white border-slate-200 rounded-2xl shadow-sm overflow-hidden">
           <CardHeader
-            title="Recent Complaints"
-            subtitle="Latest helpdesk tickets submitted by residents"
+            title={<span className="text-slate-900 font-bold">Recent Complaints</span>}
+            subtitle={<span className="text-slate-500 text-xs">Latest helpdesk tickets submitted by residents</span>}
             action={
-              <Button as={Link} to="/admin/helpdesk" variant="ghost" size="sm">
+              <Button as={Link} to="/admin/helpdesk" variant="ghost" size="sm" className="text-cyan-700 hover:text-cyan-800 hover:bg-slate-50">
                 View All
               </Button>
             }
+            className="border-b border-slate-100 pb-3"
           />
-          <CardBody className="divide-y divide-ink-100 p-0">
+          <CardBody className="divide-y divide-slate-100 p-0">
             {recentComplaints.length === 0 ? (
-              <div className="p-5 text-center text-sm text-ink-500">No complaints reported yet.</div>
+              <div className="p-6 text-center text-xs text-slate-500">No complaints reported yet.</div>
             ) : (
               recentComplaints.map((item) => (
-                <div key={item.id} className="flex items-start justify-between p-4">
+                <div key={item.id} className="flex items-start justify-between p-4 hover:bg-slate-50 transition-colors">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <span className="font-medium text-ink-900">
+                      <span className="font-semibold text-slate-800 text-xs">
                         {flatMap[item.flatId] || 'Flat'}
                       </span>
-                      <span className="text-xs text-ink-400">•</span>
-                      <span className="text-xs font-medium text-ink-600">{item.category}</span>
+                      <span className="text-xs text-slate-400">•</span>
+                      <span className="text-xs font-medium text-cyan-700">{item.category}</span>
                     </div>
-                    <p className="line-clamp-1 text-sm text-ink-600">{item.description}</p>
-                    <p className="text-xs text-ink-400">{formatDate(item.createdAt)}</p>
+                    <p className="line-clamp-1 text-xs text-slate-600">{item.description}</p>
+                    <p className="text-[10px] text-slate-400">{formatDate(item.createdAt)}</p>
                   </div>
-                  <Badge>{item.status}</Badge>
+                  <Badge className="bg-slate-100 text-slate-700 border-slate-200 text-[10px] font-bold">
+                    {item.status}
+                  </Badge>
                 </div>
               ))
             )}
@@ -225,44 +271,45 @@ export default function Dashboard() {
         </Card>
 
         {/* Latest Gate Logs */}
-        <Card>
+        <Card className="bg-white border-slate-200 rounded-2xl shadow-sm overflow-hidden">
           <CardHeader
-            title="Recent Gate Logs"
-            subtitle="Latest visitor & staff check-ins at main gate"
+            title={<span className="text-slate-900 font-bold">Recent Gate Logs</span>}
+            subtitle={<span className="text-slate-500 text-xs">Latest visitor & staff check-ins at main gate</span>}
             action={
-              <Button as={Link} to="/admin/security-logs" variant="ghost" size="sm">
+              <Button as={Link} to="/admin/security-logs" variant="ghost" size="sm" className="text-cyan-700 hover:text-cyan-800 hover:bg-slate-50">
                 View All
               </Button>
             }
+            className="border-b border-slate-100 pb-3"
           />
-          <CardBody className="divide-y divide-ink-100 p-0">
+          <CardBody className="divide-y divide-slate-100 p-0">
             {recentGateLogs.length === 0 ? (
-              <div className="p-5 text-center text-sm text-ink-500">No gate logs recorded today.</div>
+              <div className="p-6 text-center text-xs text-slate-500">No gate logs recorded today.</div>
             ) : (
               recentGateLogs.map((log) => (
-                <div key={log.id} className="flex items-start justify-between p-4">
+                <div key={log.id} className="flex items-start justify-between p-4 hover:bg-slate-50 transition-colors">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <span className="font-medium text-ink-900">{log.name}</span>
-                      <Badge tone="neutral" className="text-[10px] uppercase">
+                      <span className="font-semibold text-slate-800 text-xs">{log.name}</span>
+                      <Badge className="bg-slate-100 text-slate-600 border-slate-200 text-[9px] uppercase font-bold">
                         {log.type}
                       </Badge>
                     </div>
-                    <p className="text-xs text-ink-500">
-                      Visiting Flat: <span className="font-medium text-ink-700">{flatMap[log.flatId] || '—'}</span>
+                    <p className="text-xs text-slate-500">
+                      Visiting Flat: <span className="font-medium text-slate-800">{flatMap[log.flatId] || '—'}</span>
                       {log.vehicleNumber !== '—' && ` • Vehicle: ${log.vehicleNumber}`}
                     </p>
-                    <p className="text-xs text-ink-400">{formatDateTime(log.checkIn)}</p>
+                    <p className="text-[10px] text-slate-400">{formatDateTime(log.checkIn)}</p>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right space-y-1">
                     {log.overstay && (
-                      <Badge tone="danger" className="mb-1">
+                      <Badge className="bg-rose-50 text-rose-700 border-rose-200 text-[10px]">
                         Overstay
                       </Badge>
                     )}
                     <div>
-                      <span className="text-xs text-ink-500">
-                        {log.checkOut ? `Out: ${formatDateTime(log.checkOut).split(', ')[1] || formatDateTime(log.checkOut)}` : 'Inside'}
+                      <span className="text-xs font-semibold text-slate-500">
+                        {log.checkOut ? `Out: ${formatDateTime(log.checkOut).split(', ')[1] || formatDateTime(log.checkOut)}` : <span className="text-emerald-600 font-bold">Inside</span>}
                       </span>
                     </div>
                   </div>

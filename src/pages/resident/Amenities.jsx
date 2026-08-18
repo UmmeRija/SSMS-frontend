@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Calendar, Clock, Users, Building2, Waves, Trophy, PartyPopper, AlertCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useCollection } from '../../hooks/useCollection';
@@ -13,6 +13,7 @@ import Badge from '../../components/ui/Badge';
 import Modal from '../../components/ui/Modal';
 import { Input, Label, FormRow } from '../../components/ui/Field';
 import EmptyState from '../../components/ui/EmptyState';
+import { toast } from '../../components/ui/Toast';
 
 const amenityIcons = {
   Clubhouse: Building2,
@@ -38,8 +39,27 @@ export default function Amenities() {
   const { user } = useAuth();
   const amenities = useCollection('amenities') || [];
   const bookings = useCollection('bookings') || [];
+  const [resident, setResident] = useState(null);
 
-  const resident = getResidentByUserId(user?.id);
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadResident() {
+      if (!user?.id) {
+        setResident(null);
+        return;
+      }
+
+      const found = await getResidentByUserId(user.id);
+      if (isMounted) setResident(found);
+    }
+
+    loadResident();
+    return () => {
+      isMounted = false;
+    };
+  }, [user?.id]);
+
   const residentId = resident?.id || user?.id;
   const flatId = resident?.flatId || user?.flatId;
 
@@ -48,7 +68,9 @@ export default function Amenities() {
   const [selectedAmenity, setSelectedAmenity] = useState(null);
   const [bookingDate, setBookingDate] = useState(todayStr);
   const [selectedSlot, setSelectedSlot] = useState('');
+  const [slotStatus, setSlotStatus] = useState({});
   const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
 
   const myBookings = bookings
     .filter((b) => b.residentId === residentId || (b.flatId && b.flatId === flatId))
@@ -65,15 +87,21 @@ export default function Amenities() {
     setSelectedAmenity(null);
     setSelectedSlot('');
     setError('');
+    setSuccessMessage('');
   }
 
-  function handleConfirmBooking() {
+  async function handleConfirmBooking() {
     if (!selectedAmenity || !bookingDate || !selectedSlot) {
       setError('Please select a date and a time slot');
       return;
     }
 
-    const result = createBooking({
+    if (!flatId || !residentId) {
+      setError('Your resident flat is not linked yet. Please contact admin to assign your flat first.');
+      return;
+    }
+
+    const result = await createBooking({
       amenityId: selectedAmenity.id,
       flatId,
       residentId,
@@ -86,12 +114,54 @@ export default function Amenities() {
       return;
     }
 
+    const success = `Booking confirmed for ${selectedAmenity.name} on ${formatDate(bookingDate)} at ${selectedSlot}.`;
+    setSuccessMessage(success);
+    toast('success', success);
     handleCloseModal();
+    bookings.refetch && bookings.refetch();
   }
 
-  const availableSlots = selectedAmenity
-    ? generateSlots(selectedAmenity.openTime, selectedAmenity.closeTime)
-    : [];
+  async function handleCancelBooking(bookingId) {
+    try {
+      await cancelBooking(bookingId);
+      bookings.refetch && bookings.refetch();
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  const availableSlots = useMemo(() => {
+    if (!selectedAmenity) return [];
+    return generateSlots(selectedAmenity.openTime, selectedAmenity.closeTime);
+  }, [selectedAmenity]);
+
+  useEffect(() => {
+    if (!selectedAmenity || !bookingDate) {
+      setSlotStatus({});
+      return;
+    }
+
+    let cancelled = false;
+
+    async function loadSlotStatus() {
+      const nextStatus = {};
+
+      for (const slot of availableSlots) {
+        if (cancelled) return;
+        nextStatus[slot] = await isSlotTaken(selectedAmenity.id, bookingDate, slot);
+      }
+
+      if (!cancelled) {
+        setSlotStatus(nextStatus);
+      }
+    }
+
+    loadSlotStatus();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAmenity, bookingDate, availableSlots]);
 
   return (
     <div className="space-y-8">
@@ -99,6 +169,12 @@ export default function Amenities() {
         title="Amenity Bookings"
         description="Reserve society facilities including clubhouse, pool, tennis court, and party hall."
       />
+
+      {successMessage && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
+          {successMessage}
+        </div>
+      )}
 
       {/* Amenity Grid */}
       <div>
@@ -136,7 +212,7 @@ export default function Amenities() {
                 </CardBody>
 
                 <div className="border-t border-ink-100 bg-ink-50/50 px-5 py-3 text-right">
-                  <Button variant="primary" size="sm" onClick={() => handleOpenModal(amenity)}>
+                  <Button className={"bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold rounded-lg shadow-sm flex items-center gap-1.5 px-4 py-2.5 transition-all active:scale-95"} variant="primary" size="sm" onClick={() => handleOpenModal(amenity)}>
                     Book Slot
                   </Button>
                 </div>
@@ -156,69 +232,70 @@ export default function Amenities() {
             <Button variant="secondary" onClick={handleCloseModal}>
               Cancel
             </Button>
-            <Button variant="primary" disabled={!selectedSlot} onClick={handleConfirmBooking}>
+            <Button className={"bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold rounded-lg shadow-sm flex items-center gap-1.5 px-4 py-2.5 transition-all active:scale-95"} variant="primary" disabled={!selectedSlot} onClick={handleConfirmBooking}>
               Confirm Booking
             </Button>
           </>
         }
       >
-        <div className="space-y-5">
-          <FormRow label="Select Date">
-            <Input
-              type="date"
-              min={todayStr}
-              value={bookingDate}
-              onChange={(e) => {
-                setBookingDate(e.target.value);
-                setSelectedSlot('');
-                setError('');
-              }}
-            />
-          </FormRow>
+       <div className="space-y-5">
+  <FormRow label="Select Date">
+    <Input
+      type="date"
+      min={todayStr}
+      value={bookingDate}
+      onChange={(e) => {
+        setBookingDate(e.target.value);
+        setSelectedSlot('');
+        setError('');
+      }}
+      className="rounded-xl border-slate-200 text-xs focus:border-cyan-500 focus:ring-cyan-500"
+    />
+  </FormRow>
 
-          <div>
-            <Label>Select Time Slot</Label>
-            <p className="mb-2.5 text-xs text-ink-500">
-              Operating hours: {selectedAmenity?.openTime} - {selectedAmenity?.closeTime}
-            </p>
+  <div>
+    <Label className="text-slate-900 font-semibold text-xs">Select Time Slot</Label>
+    <p className="mb-2.5 text-xs text-slate-400">
+      Operating hours: {selectedAmenity?.openTime} - {selectedAmenity?.closeTime}
+    </p>
 
-            <div className="grid grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
-              {availableSlots.map((slot) => {
-                const taken = isSlotTaken(selectedAmenity?.id, bookingDate, slot);
-                const isSelected = selectedSlot === slot;
+    <div className="grid grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
+      {availableSlots.map((slot) => {
+        const taken = Boolean(slotStatus[slot]);
+        const isSelected = selectedSlot === slot;
 
-                return (
-                  <button
-                    key={slot}
-                    type="button"
-                    disabled={taken}
-                    onClick={() => {
-                      setSelectedSlot(slot);
-                      setError('');
-                    }}
-                    className={`flex items-center justify-between rounded-md border px-3 py-2 text-xs font-medium transition-colors ${
-                      taken
-                        ? 'border-ink-200 bg-ink-100 text-ink-400 cursor-not-allowed'
-                        : isSelected
-                        ? 'border-brand-600 bg-brand-600 text-white'
-                        : 'border-ink-200 bg-white text-ink-700 hover:border-brand-300 hover:bg-brand-50/50'
-                    }`}
-                  >
-                    <span>{slot}</span>
-                    {taken && <span className="text-[10px] text-ink-400 font-normal">Booked</span>}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+        return (
+          <button
+            key={slot}
+            type="button"
+            disabled={taken}
+            onClick={() => {
+              setSelectedSlot(slot);
+              setError('');
+            }}
+            className={`flex items-center justify-between rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all ${
+              taken
+                ? 'border-slate-200 bg-slate-100/70 text-slate-400 cursor-not-allowed'
+                : isSelected
+                ? 'border-cyan-600 bg-cyan-600 text-white shadow-sm'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-cyan-300 hover:bg-cyan-50/50 hover:text-cyan-700'
+            }`}
+          >
+            <span>{slot}</span>
+            {taken && <span className="text-[10px] text-slate-400 font-normal">Booked</span>}
+          </button>
+        );
+      })}
+    </div>
+  </div>
 
-          {error && (
-            <div className="flex items-center gap-2 rounded-md bg-red-50 p-3 text-xs text-red-600">
-              <AlertCircle size={16} className="shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-        </div>
+  {error && (
+    <div className="flex items-center gap-2 rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs font-medium text-rose-600">
+      <AlertCircle size={16} className="shrink-0 text-rose-500" />
+      <span>{error}</span>
+    </div>
+  )}
+</div>
       </Modal>
 
       {/* My Bookings Section */}
@@ -264,7 +341,7 @@ export default function Amenities() {
                         variant="secondary"
                         size="sm"
                         className="text-red-600 hover:bg-red-50 hover:text-red-700 border-red-200"
-                        onClick={() => cancelBooking(booking.id)}
+                        onClick={() => handleCancelBooking(booking.id)}
                       >
                         Cancel Booking
                       </Button>

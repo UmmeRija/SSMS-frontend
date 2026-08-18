@@ -41,13 +41,19 @@ export default function Dashboard() {
         action={
           <div className="flex gap-2">
             <Link to="/guard/verify">
-              <Button variant="secondary" size="md">
+              <Button className="text-cyan-700 hover:text-cyan-800 hover:bg-slate-50" variant="secondary" size="md">
                 <QrCode size={16} />
                 Verify Pass
               </Button>
             </Link>
+            <Link to="/guard/verify">
+              <Button className="bg-sky-600 hover:bg-sky-700 text-white font-medium rounded-lg px-4 py-2 shadow-xs transition-all border-none" size="md">
+                <QrCode size={16} />
+                Scan QR
+              </Button>
+            </Link>
             <Link to="/guard/visitor-log">
-              <Button variant="primary" size="md">
+              <Button className="bg-cyan-600 hover:bg-cyan-500 text-white font-medium rounded-lg px-4 py-2 shadow-xs transition-all border-none" size="md">
                 Log Walk-In
               </Button>
             </Link>
