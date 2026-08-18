@@ -5,20 +5,69 @@ import { useAuth } from '../context/AuthContext';
 import { Label } from '../components/ui/Field';
 import Button from '../components/ui/Button';
 import { LogoWordmark } from '../components/Logo';
+import { apiClient } from '../services/apiClient';
 
 export default function Login() {
   const { user, login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
+  const [mode, setMode] = useState('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [role, setRole] = useState('resident');
+  const [flatNumber, setFlatNumber] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [validationErrors, setValidationErrors] = useState({});
 
   if (user) {
     const from = location.state?.from || `/${user.role}/dashboard`;
     return <Navigate to={from} replace />;
+  }
+
+  function validateEmail(value) {
+    if (!value) return 'Email is required';
+    const re = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!re.test(value)) return 'Enter a valid email address';
+    return '';
+  }
+
+  function validatePassword(value) {
+    if (!value) return 'Password is required';
+    if (value.length < 6) return 'Password must be at least 6 characters';
+    return '';
+  }
+
+  function validateRegister() {
+    const errors = {};
+    if (!name.trim()) errors.name = 'Full name is required';
+    else if (name.trim().length < 2) errors.name = 'Name must be at least 2 characters';
+
+    const emailErr = validateEmail(email);
+    if (emailErr) errors.email = emailErr;
+
+    const passErr = validatePassword(password);
+    if (passErr) errors.password = passErr;
+
+    if (!confirmPassword) errors.confirmPassword = 'Please confirm your password';
+    else if (password !== confirmPassword) errors.confirmPassword = 'Passwords do not match';
+
+    if (phone && !/^[+]?[\d\s-]{7,15}$/.test(phone.trim())) {
+      errors.phone = 'Enter a valid phone number';
+    }
+
+    if (!role) errors.role = 'Role is required';
+
+    if (role === 'resident' && !flatNumber.trim()) {
+      errors.flatNumber = 'Flat number is required for residents';
+    }
+
+    setValidationErrors(errors);
+    return Object.keys(errors).length === 0;
   }
 
   async function handleSignIn(e) {
@@ -39,11 +88,84 @@ export default function Login() {
       
       const userRole = res.user?.role || 'resident';
       navigate(`/${userRole}/dashboard`);
-    } catch (err) {
+    } catch {
       setLoading(false);
       setError('Server connection failed. Please try again.');
     }
   }
+
+  async function handleRegister(e) {
+    e.preventDefault();
+    setError('');
+    
+    if (!validateRegister()) return;
+
+    setLoading(true);
+    try {
+      let flatId = null;
+      if (role === 'resident' && flatNumber.trim()) {
+        try {
+          const flatsRes = await apiClient.get('/api/flat/all');
+          const flats = flatsRes.flats || [];
+          const matchedFlat = flats.find((f) => {
+            const num = String(f.flatNumber || f.number || '').toLowerCase();
+            return num === flatNumber.trim().toLowerCase();
+          });
+          if (matchedFlat) {
+            flatId = matchedFlat._id || matchedFlat.id;
+          } else {
+            setError('Flat not found. Please enter a valid flat number.');
+            setLoading(false);
+            return;
+          }
+        } catch {
+          setError('Unable to verify flat. Please try again.');
+          setLoading(false);
+          return;
+        }
+      }
+
+      const res = await apiClient.post('/api/user/register', {
+        name: name.trim(),
+        email: email.trim().toLowerCase(),
+        password,
+        role,
+        flatId: role === 'resident' ? flatId : null,
+        phone: phone.trim() || null,
+      });
+
+      if (res.status) {
+        setError('');
+        if (role === 'resident') {
+          setMode('login');
+          setEmail(email.trim().toLowerCase());
+          setPassword('');
+          setConfirmPassword('');
+          setName('');
+          setPhone('');
+          setFlatNumber('');
+          setRole('resident');
+          setValidationErrors({});
+          setLoading(false);
+          alert('Account created successfully! Please sign in with your credentials.');
+        } else {
+          setLoading(false);
+          alert('Account created successfully! Redirecting to your dashboard...');
+          setTimeout(() => {
+            navigate(`/${role}/dashboard`);
+          }, 800);
+        }
+      } else {
+        setError(res.message || 'Registration failed. Please try again.');
+        setLoading(false);
+      }
+    } catch {
+      setLoading(false);
+      setError('Server connection failed. Please try again.');
+    }
+  }
+
+  const isLogin = mode === 'login';
 
   return (
     <div className="relative flex min-h-screen items-center justify-center bg-slate-950 px-4 py-12 selection:bg-cyan-500 selection:text-white">
@@ -69,11 +191,14 @@ export default function Login() {
             </div>
             
             <h2 className="mt-4 text-3xl font-extrabold tracking-tight text-white leading-tight">
-              Welcome back to your digital portal.
+              {isLogin ? 'Welcome back to your digital portal.' : 'Join your society portal today.'}
             </h2>
             
             <p className="mt-3 text-xs leading-6 text-slate-400">
-              Effortless gate entry passes, automated monthly maintenance bills, amenity reservations, and direct communication with administrative management.
+              {isLogin 
+                ? 'Effortless gate entry passes, automated monthly maintenance bills, amenity reservations, and direct communication with administrative management.'
+                : 'Get instant access to maintenance bills, visitor passes, complaints, and society announcements.'
+              }
             </p>
 
             <div className="mt-6 space-y-2.5">
@@ -109,63 +234,231 @@ export default function Login() {
 
           <div className="mb-6">
             <h1 className="text-2xl font-bold text-white tracking-tight">
-              Sign in to portal
+              {isLogin ? 'Sign in to portal' : 'Create your account'}
             </h1>
             <p className="mt-1 text-xs text-slate-400">
-              Enter your credentials to access your dashboard.
+              {isLogin 
+                ? 'Enter your credentials to access your dashboard.' 
+                : 'Create a new account to access the society portal.'
+              }
             </p>
           </div>
 
-          <form onSubmit={handleSignIn} className="space-y-4">
-            <div>
-              <Label htmlFor="signin-email" className="text-xs text-slate-300">
-                Email Address
-              </Label>
-              <input 
-                id="signin-email" 
-                type="email" 
-                autoFocus 
-                value={email} 
-                onChange={(e) => setEmail(e.target.value)} 
-                placeholder="e.g. resident@smartsociety.pk" 
-                required 
-                className="mt-1 w-full rounded-xl border border-white/10 bg-slate-950/60 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none focus:ring-1 focus:ring-cyan-500/20 transition-all"
-              />
-            </div>
-
-            <div>
-              <Label htmlFor="signin-password" className="text-xs text-slate-300">
-                Password
-              </Label>
-              <input 
-                id="signin-password" 
-                type="password" 
-                value={password} 
-                onChange={(e) => setPassword(e.target.value)} 
-                placeholder="••••••••" 
-                required 
-                className="mt-1 w-full rounded-xl border border-white/10 bg-slate-950/60 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none focus:ring-1 focus:ring-cyan-500/20 transition-all"
-              />
-            </div>
-
-            {error && (
-              <div className="rounded-xl bg-red-500/10 px-3.5 py-2.5 text-xs font-medium text-red-400 border border-red-500/20">
-                {error}
+          {isLogin ? (
+            <form onSubmit={handleSignIn} className="space-y-4">
+              <div>
+                <Label htmlFor="signin-email" className="text-xs text-slate-300">
+                  Email Address
+                </Label>
+                <input 
+                  id="signin-email" 
+                  type="email" 
+                  autoFocus 
+                  value={email} 
+                  onChange={(e) => setEmail(e.target.value)} 
+                  placeholder="e.g. resident@smartsociety.pk" 
+                  required 
+                  className="mt-1 w-full rounded-xl border border-white/10 bg-slate-950/60 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none focus:ring-1 focus:ring-cyan-500/20 transition-all"
+                />
               </div>
-            )}
 
-            <Button 
-              type="submit" 
-              className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-semibold py-2.5 rounded-xl shadow-lg shadow-cyan-500/20 transition-all duration-300 active:scale-[0.99]" 
-              disabled={loading}
-            >
-              {loading && <Loader2 size={16} className="animate-spin mr-2" />}
-              {loading ? 'Signing in…' : 'Sign In'}
-            </Button>
-          </form>
+              <div>
+                <Label htmlFor="signin-password" className="text-xs text-slate-300">
+                  Password
+                </Label>
+                <input 
+                  id="signin-password" 
+                  type="password" 
+                  value={password} 
+                  onChange={(e) => setPassword(e.target.value)} 
+                  placeholder="••••••••" 
+                  required 
+                  className="mt-1 w-full rounded-xl border border-white/10 bg-slate-950/60 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none focus:ring-1 focus:ring-cyan-500/20 transition-all"
+                />
+              </div>
+
+              {error && (
+                <div className="rounded-xl bg-red-500/10 px-3.5 py-2.5 text-xs font-medium text-red-400 border border-red-500/20">
+                  {error}
+                </div>
+              )}
+
+              <Button 
+                type="submit" 
+                className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-semibold py-2.5 rounded-xl shadow-lg shadow-cyan-500/20 transition-all duration-300 active:scale-[0.99]" 
+                disabled={loading}
+              >
+                {loading && <Loader2 size={16} className="animate-spin mr-2" />}
+                {loading ? 'Signing in…' : 'Sign In'}
+              </Button>
+            </form>
+          ) : (
+            <form onSubmit={handleRegister} className="space-y-4">
+              <div>
+                <Label htmlFor="register-name" className="text-xs text-slate-300">
+                  Full Name
+                </Label>
+                <input 
+                  id="register-name" 
+                  type="text" 
+                  autoFocus
+                  value={name} 
+                  onChange={(e) => setName(e.target.value)} 
+                  placeholder="e.g. Ahmed Khan" 
+                  className={`mt-1 w-full rounded-xl border bg-slate-950/60 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:ring-1 transition-all ${validationErrors.name ? 'border-red-500/50 focus:border-red-500 focus:ring-red-500/20' : 'border-white/10 focus:border-cyan-500 focus:ring-cyan-500/20'}`}
+                />
+                {validationErrors.name && (
+                  <p className="mt-1 text-xs text-red-400">{validationErrors.name}</p>
+                )}
+              </div>
+
+              <div>
+                <Label htmlFor="register-email" className="text-xs text-slate-300">
+                  Email Address
+                </Label>
+                <input 
+                  id="register-email" 
+                  type="email" 
+                  value={email} 
+                  onChange={(e) => setEmail(e.target.value)} 
+                  placeholder="e.g. resident@smartsociety.pk" 
+                  className={`mt-1 w-full rounded-xl border bg-slate-950/60 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:ring-1 transition-all ${validationErrors.email ? 'border-red-500/50 focus:border-red-500 focus:ring-red-500/20' : 'border-white/10 focus:border-cyan-500 focus:ring-cyan-500/20'}`}
+                />
+                {validationErrors.email && (
+                  <p className="mt-1 text-xs text-red-400">{validationErrors.email}</p>
+                )}
+              </div>
+
+              <div>
+                <Label htmlFor="register-phone" className="text-xs text-slate-300">
+                  Phone Number <span className="text-slate-500">(optional)</span>
+                </Label>
+                <input 
+                  id="register-phone" 
+                  type="tel" 
+                  value={phone} 
+                  onChange={(e) => setPhone(e.target.value)} 
+                  placeholder="e.g. +923001234567" 
+                  className={`mt-1 w-full rounded-xl border bg-slate-950/60 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:ring-1 transition-all ${validationErrors.phone ? 'border-red-500/50 focus:border-red-500 focus:ring-red-500/20' : 'border-white/10 focus:border-cyan-500 focus:ring-cyan-500/20'}`}
+                />
+                {validationErrors.phone && (
+                  <p className="mt-1 text-xs text-red-400">{validationErrors.phone}</p>
+                )}
+              </div>
+
+              <div>
+                <Label htmlFor="register-role" className="text-xs text-slate-300">
+                  Role
+                </Label>
+                <select
+                  id="register-role"
+                  value={role}
+                  onChange={(e) => setRole(e.target.value)}
+                  className={`mt-1 w-full rounded-xl border bg-slate-950/60 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:ring-1 transition-all ${validationErrors.role ? 'border-red-500/50 focus:border-red-500 focus:ring-red-500/20' : 'border-white/10 focus:border-cyan-500 focus:ring-cyan-500/20'}`}
+                >
+                  <option value="resident">Resident</option>
+                  <option value="staff">Staff</option>
+                  <option value="guard">Guard</option>
+                </select>
+                {validationErrors.role && (
+                  <p className="mt-1 text-xs text-red-400">{validationErrors.role}</p>
+                )}
+              </div>
+
+              {role === 'resident' && (
+                <div>
+                  <Label htmlFor="register-flat" className="text-xs text-slate-300">
+                    Flat Number
+                  </Label>
+                  <input 
+                    id="register-flat" 
+                    type="text" 
+                    value={flatNumber} 
+                    onChange={(e) => setFlatNumber(e.target.value)} 
+                    placeholder="e.g. A-101" 
+                    className={`mt-1 w-full rounded-xl border bg-slate-950/60 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:ring-1 transition-all ${validationErrors.flatNumber ? 'border-red-500/50 focus:border-red-500 focus:ring-red-500/20' : 'border-white/10 focus:border-cyan-500 focus:ring-cyan-500/20'}`}
+                  />
+                  {validationErrors.flatNumber && (
+                    <p className="mt-1 text-xs text-red-400">{validationErrors.flatNumber}</p>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <Label htmlFor="register-password" className="text-xs text-slate-300">
+                  Password
+                </Label>
+                <input 
+                  id="register-password" 
+                  type="password" 
+                  value={password} 
+                  onChange={(e) => setPassword(e.target.value)} 
+                  placeholder="Min. 6 characters" 
+                  className={`mt-1 w-full rounded-xl border bg-slate-950/60 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:ring-1 transition-all ${validationErrors.password ? 'border-red-500/50 focus:border-red-500 focus:ring-red-500/20' : 'border-white/10 focus:border-cyan-500 focus:ring-cyan-500/20'}`}
+                />
+                {validationErrors.password && (
+                  <p className="mt-1 text-xs text-red-400">{validationErrors.password}</p>
+                )}
+              </div>
+
+              <div>
+                <Label htmlFor="register-confirm" className="text-xs text-slate-300">
+                  Confirm Password
+                </Label>
+                <input 
+                  id="register-confirm" 
+                  type="password" 
+                  value={confirmPassword} 
+                  onChange={(e) => setConfirmPassword(e.target.value)} 
+                  placeholder="Re-enter your password" 
+                  className={`mt-1 w-full rounded-xl border bg-slate-950/60 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:ring-1 transition-all ${validationErrors.confirmPassword ? 'border-red-500/50 focus:border-red-500 focus:ring-red-500/20' : 'border-white/10 focus:border-cyan-500 focus:ring-cyan-500/20'}`}
+                />
+                {validationErrors.confirmPassword && (
+                  <p className="mt-1 text-xs text-red-400">{validationErrors.confirmPassword}</p>
+                )}
+              </div>
+
+              {error && (
+                <div className="rounded-xl bg-red-500/10 px-3.5 py-2.5 text-xs font-medium text-red-400 border border-red-500/20">
+                  {error}
+                </div>
+              )}
+
+              <Button 
+                type="submit" 
+                className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-semibold py-2.5 rounded-xl shadow-lg shadow-cyan-500/20 transition-all duration-300 active:scale-[0.99]" 
+                disabled={loading}
+              >
+                {loading && <Loader2 size={16} className="animate-spin mr-2" />}
+                {loading ? 'Creating Account…' : 'Create Account'}
+              </Button>
+            </form>
+          )}
 
           <p className="mt-6 text-center text-[11px] text-slate-500">
-            New resident? Contact your society admin to get access.
+            {isLogin ? (
+              <>
+                Don't have an account?{' '}
+                <button 
+                  type="button"
+                  onClick={() => { setMode('register'); setError(''); setValidationErrors({}); setRole('resident'); setFlatNumber(''); }} 
+                  className="text-cyan-400 hover:text-cyan-300 font-semibold transition-colors"
+                >
+                  Register here
+                </button>
+              </>
+            ) : (
+              <>
+                Already have an account?{' '}
+                <button 
+                  type="button"
+                  onClick={() => { setMode('login'); setError(''); setValidationErrors({}); }} 
+                  className="text-cyan-400 hover:text-cyan-300 font-semibold transition-colors"
+                >
+                  Sign in
+                </button>
+              </>
+            )}
           </p>
         </div>
       </div>
