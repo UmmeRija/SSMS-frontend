@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Navigate, useLocation, useNavigate, Link } from 'react-router-dom';
 import { ShieldCheck, Loader2, ArrowLeft, Sparkles, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -19,10 +19,44 @@ export default function Login() {
   const [phone, setPhone] = useState('');
   const [role, setRole] = useState('resident');
   const [flatNumber, setFlatNumber] = useState('');
+  const [flatsList, setFlatsList] = useState([]);
+  const [flatsLoading, setFlatsLoading] = useState(false);
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [validationErrors, setValidationErrors] = useState({});
+
+  useEffect(() => {
+    if (role !== 'resident') {
+      setFlatsList([]);
+      setFlatNumber('');
+      return;
+    }
+
+    let isMounted = true;
+    setFlatsLoading(true);
+    apiClient.get('/api/flat/all')
+      .then((res) => {
+        if (!isMounted) return;
+        const flats = res.flats || [];
+        setFlatsList(flats);
+        setFlatNumber((prev) => {
+          if (!prev && flats.length > 0) {
+            return flats[0]._id || flats[0].id;
+          }
+          return prev;
+        });
+      })
+      .catch(() => {
+        if (!isMounted) return;
+        setFlatsList([]);
+      })
+      .finally(() => {
+        if (isMounted) setFlatsLoading(false);
+      });
+
+    return () => { isMounted = false; };
+  }, [role]);
 
   if (user) {
     const from = location.state?.from || `/${user.role}/dashboard`;
@@ -62,8 +96,8 @@ export default function Login() {
 
     if (!role) errors.role = 'Role is required';
 
-    if (role === 'resident' && !flatNumber.trim()) {
-      errors.flatNumber = 'Flat number is required for residents';
+    if (role === 'resident' && !flatNumber) {
+      errors.flatNumber = 'Please select a flat';
     }
 
     setValidationErrors(errors);
@@ -102,35 +136,12 @@ export default function Login() {
 
     setLoading(true);
     try {
-      let flatId = null;
-      if (role === 'resident' && flatNumber.trim()) {
-        try {
-          const flatsRes = await apiClient.get('/api/flat/all');
-          const flats = flatsRes.flats || [];
-          const matchedFlat = flats.find((f) => {
-            const num = String(f.flatNumber || f.number || '').toLowerCase();
-            return num === flatNumber.trim().toLowerCase();
-          });
-          if (matchedFlat) {
-            flatId = matchedFlat._id || matchedFlat.id;
-          } else {
-            setError('Flat not found. Please enter a valid flat number.');
-            setLoading(false);
-            return;
-          }
-        } catch {
-          setError('Unable to verify flat. Please try again.');
-          setLoading(false);
-          return;
-        }
-      }
-
       const res = await apiClient.post('/api/user/register', {
         name: name.trim(),
         email: email.trim().toLowerCase(),
         password,
         role,
-        flatId: role === 'resident' ? flatId : null,
+        flatId: role === 'resident' ? flatNumber : null,
         phone: phone.trim() || null,
       });
 
@@ -370,16 +381,29 @@ export default function Login() {
                   <Label htmlFor="register-flat" className="text-xs text-slate-300">
                     Flat Number
                   </Label>
-                  <input 
-                    id="register-flat" 
-                    type="text" 
-                    value={flatNumber} 
-                    onChange={(e) => setFlatNumber(e.target.value)} 
-                    placeholder="e.g. A-101" 
+                  <select
+                    id="register-flat"
+                    value={flatNumber}
+                    onChange={(e) => setFlatNumber(e.target.value)}
+                    disabled={flatsLoading}
                     className={`mt-1 w-full rounded-xl border bg-slate-950/60 px-3.5 py-2.5 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:ring-1 transition-all ${validationErrors.flatNumber ? 'border-red-500/50 focus:border-red-500 focus:ring-red-500/20' : 'border-white/10 focus:border-cyan-500 focus:ring-cyan-500/20'}`}
-                  />
+                  >
+                    <option value="">{flatsLoading ? 'Loading flats...' : 'Select a flat'}</option>
+                    {flatsList.map((f) => {
+                      const id = f._id || f.id;
+                      const label = f.flatNumber || f.number || id;
+                      return (
+                        <option key={id} value={id}>
+                          {label}
+                        </option>
+                      );
+                    })}
+                  </select>
                   {validationErrors.flatNumber && (
                     <p className="mt-1 text-xs text-red-400">{validationErrors.flatNumber}</p>
+                  )}
+                  {!flatsLoading && flatsList.length === 0 && (
+                    <p className="mt-1 text-xs text-amber-400">No flats available in the system.</p>
                   )}
                 </div>
               )}
